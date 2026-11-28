@@ -49,6 +49,7 @@ async def generate_quiz(
             document_id=payload.document_id,
             num_questions=payload.num_questions,
             generator=generator,
+            focus=payload.focus,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

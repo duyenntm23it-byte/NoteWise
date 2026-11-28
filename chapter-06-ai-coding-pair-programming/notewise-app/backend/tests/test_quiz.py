@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,16 +15,14 @@ from app.main import app
 from app.models.base import Base
 from app.models.document import Document, DocumentChunk
 from app.models.user import User
-from app.services.quizzes import GeminiQuizGenerator, QuizExcerpt, get_quiz_generator
-from app.services.rag import AnswerProviderError
-
-import json
-
 from app.schemas.quiz import (
     GeminiQuestionSchema,
     GeminiQuizSchema,
     GeneratedQuestion,
 )
+from app.services.quizzes import GeminiQuizGenerator, QuizExcerpt, get_quiz_generator
+from app.services.rag import AnswerProviderError
+
 
 def generated_quiz(
     count: int = 5,
@@ -186,6 +185,73 @@ async def create_quiz(client: AsyncClient, document_id: UUID) -> dict[str, Any]:
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+@pytest.mark.asyncio
+async def test_course_plan_reacts_to_focused_practice(quiz_client) -> None:
+    client, _, document_id, foreign_document, generator, _, _ = quiz_client
+    response = await client.post(
+        "/api/v1/courses/",
+        json={"name": "Biology", "daily_minutes": 10},
+    )
+    assert response.status_code == 201, response.text
+    course_id = response.json()["id"]
+    course_url = f"/api/v1/courses/{course_id}"
+    assert (await client.put(f"{course_url}/materials/{foreign_document}")).status_code == 404
+    assigned = await client.put(f"{course_url}/materials/{document_id}")
+    assert assigned.status_code == 200
+    assert assigned.json()["course_id"] == course_id
+
+    generator.outputs.append(generated_quiz(source_excerpt=2))
+    diagnostic = await create_quiz(client, document_id)
+    target_page = generator.contexts[0][1].page_number
+    assert target_page is not None
+    submitted = await client.post(
+        f"/api/v1/quizzes/{diagnostic['id']}/submit", json={"answers": []}
+    )
+    assert submitted.status_code == 200
+    before = (await client.get(f"{course_url}/plan")).json()
+    scheduled = before["days"][0]["tasks"][0]
+    assert scheduled["minutes"] == 10
+    assert scheduled["topic"]["page_number"] == target_page
+    assert scheduled["topic"]["history"][0]["correct"] == 0
+
+    source_url = f"/api/v1/materials/{document_id}/source?page_number={target_page}"
+    source = await client.get(source_url)
+    assert source.status_code == 200
+    assert [excerpt.strip() for excerpt in source.json()] == [generator.contexts[0][1].content]
+    assert (await client.get(
+        f"/api/v1/materials/{foreign_document}/source?page_number=1"
+    )).status_code == 404
+
+    response = await client.post(
+        "/api/v1/quizzes/generate",
+        json={
+            "document_id": str(document_id),
+            "num_questions": 3,
+            "focus": {"page_number": target_page},
+        },
+    )
+    assert response.status_code == 201, response.text
+    practice = response.json()
+    assert practice["total_questions"] == 3
+    assert "correct_answer" not in practice["questions"][0]
+    assert {excerpt.page_number for excerpt in generator.contexts[-1]} == {target_page}
+    submitted = await client.post(
+        f"/api/v1/quizzes/{practice['id']}/submit",
+        json={"answers": [
+            {"question_id": question["id"], "selected_index": 0}
+            for question in practice["questions"]
+        ]},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["score"] == 3
+    after = (await client.get(f"{course_url}/plan")).json()
+    history = next(
+        topic["history"] for topic in after["topics"] if topic["page_number"] == target_page
+    )
+    assert [(item["correct"], item["total"]) for item in history] == [(3, 3), (0, 5)]
+    assert after["days"][0]["tasks"][0]["topic"]["page_number"] != target_page
 
 
 @pytest.mark.asyncio

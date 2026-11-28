@@ -2,6 +2,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.schemas.study import SourceLocation
+
 
 class DocumentAnalytics(BaseModel):
     document_id: UUID
@@ -12,7 +14,7 @@ class DocumentAnalytics(BaseModel):
     accuracy_percent: float | None
 
 
-class WeakArea(BaseModel):
+class WeakArea(SourceLocation):
     document_id: UUID
     document_title: str
     topic_label: str

@@ -128,7 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  async function establishSession(
+  async function requestAuth(
     endpoint: "register" | "token",
     email: string,
     password: string,
@@ -152,7 +152,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!isTokenResponse(payload)) {
       throw new Error("The API returned an unexpected authentication response.");
     }
+    return payload;
+  }
 
+  async function login(email: string, password: string) {
+    const payload = await requestAuth("token", email, password);
     let authenticatedUser = payload.user;
     if (!isAuthUser(authenticatedUser)) {
       const profileResponse = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
@@ -173,12 +177,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionError(null);
   }
 
-  async function login(email: string, password: string) {
-    await establishSession("token", email, password);
-  }
-
   async function register(email: string, password: string) {
-    await establishSession("register", email, password);
+    await requestAuth("register", email, password);
   }
 
   function logout() {

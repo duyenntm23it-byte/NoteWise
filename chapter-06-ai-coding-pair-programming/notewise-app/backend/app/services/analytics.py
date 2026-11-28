@@ -20,7 +20,7 @@ def _percentage(numerator: int | float, denominator: int) -> float | None:
     return numerator / denominator * 100
 
 
-def _selected_answers(answers: Any) -> dict[str, int | None]:
+def selected_answers(answers: Any) -> dict[str, int | None]:
     selected: dict[str, int | None] = {}
     if not isinstance(answers, list):
         return selected
@@ -115,7 +115,7 @@ async def get_analytics_summary(
             document_attempt_count[quiz.document_id] += 1
             total_questions_answered += quiz.total_questions
             document_question_count[quiz.document_id] += quiz.total_questions
-            selected = _selected_answers(attempt.answers)
+            selected = selected_answers(attempt.answers)
             correct_count = sum(
                 selected.get(str(question.id)) == question.correct_answer
                 for question in quiz_questions
@@ -130,7 +130,7 @@ async def get_analytics_summary(
         document = document_by_id.get(quiz.document_id)
         if document is None:
             continue
-        selected = _selected_answers(attempt.answers)
+        selected = selected_answers(attempt.answers)
         for question in questions_by_quiz[quiz.id]:
             key_value: str | int | None
             if question.source_page_number is not None:
@@ -151,6 +151,8 @@ async def get_analytics_summary(
                 {
                     "document": document,
                     "topic_label": topic_label,
+                    "page_number": key_value if group_type == "page" else None,
+                    "chunk_index": key_value if group_type == "chunk" else None,
                     "wrong_count": 0,
                     "total_count": 0,
                     "sample_questions": [],
@@ -167,12 +169,14 @@ async def get_analytics_summary(
             document_id=group["document"].id,
             document_title=group["document"].title,
             topic_label=group["topic_label"],
+            page_number=group["page_number"],
+            chunk_index=group["chunk_index"],
             wrong_count=group["wrong_count"],
             total_count=group["total_count"],
             sample_questions=group["sample_questions"],
         )
         for group in weak_groups.values()
-        if group["wrong_count"] > 0
+        if group["wrong_count"] >= 2
     ]
     weak_areas.sort(
         key=lambda area: (

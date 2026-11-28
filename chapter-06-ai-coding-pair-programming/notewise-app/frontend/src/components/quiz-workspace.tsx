@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
+import { planHref, type PracticeTarget } from "@/lib/study";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -163,7 +165,11 @@ function getApiError(value: unknown, statusCode?: number): string {
   return "The request could not be completed. Please try again.";
 }
 
-export function QuizWorkspace() {
+export function QuizWorkspace({ practice, documentId, courseId }: {
+  practice?: PracticeTarget;
+  documentId?: string;
+  courseId?: string;
+}) {
   const router = useRouter();
   const { user, isLoading, sessionError } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -179,14 +185,18 @@ export function QuizWorkspace() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isOpeningQuiz, setIsOpeningQuiz] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
+  const [isGeneratorOpen, setIsGeneratorOpen] = useState(Boolean(documentId && !practice));
   const [error, setError] = useState<string | null>(null);
+  const [focusedQuizId, setFocusedQuizId] = useState<string | null>(null);
 
   const readyDocuments = useMemo(
-    () => documents.filter((document) => document.status === "ready"),
-    [documents],
+    () => documents.filter((document) =>
+      document.status === "ready" && (!documentId || document.id === documentId)
+    ),
+    [documents, documentId],
   );
   const currentQuestion = quiz?.questions[currentIndex];
+  const focusDocument = readyDocuments.find(({ id }) => id === practice?.document_id);
 
   useEffect(() => {
     if (!isLoading && !user && !sessionError) {
@@ -228,6 +238,11 @@ export function QuizWorkspace() {
       setDocuments(documentsPayload);
       setQuizzes(quizzesPayload);
       setSelectedDocumentId((current) => {
+        if (documentId) {
+          return documentsPayload.some((document) =>
+            document.id === documentId && document.status === "ready"
+          ) ? documentId : "";
+        }
         if (documentsPayload.some((document) => document.id === current && document.status === "ready")) {
           return current;
         }
@@ -239,7 +254,7 @@ export function QuizWorkspace() {
     } finally {
       setIsLoadingLibrary(false);
     }
-  }, []);
+  }, [documentId]);
 
   useEffect(() => {
     if (user) {
@@ -278,14 +293,14 @@ export function QuizWorkspace() {
     }
   }
 
-  async function generateQuiz(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function generateQuiz(target?: PracticeTarget) {
     const token = getStoredAccessToken();
     if (!token) {
       router.replace("/login");
       return;
     }
-    if (!selectedDocumentId) {
+    const documentId = target?.document_id ?? selectedDocumentId;
+    if (!documentId) {
       setError("Choose a ready document before creating a quiz.");
       return;
     }
@@ -300,8 +315,9 @@ export function QuizWorkspace() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          document_id: selectedDocumentId,
-          num_questions: numQuestions,
+          document_id: documentId,
+          num_questions: target ? 3 : numQuestions,
+          ...(target && { focus: { page_number: target.page_number, chunk_index: target.chunk_index } }),
         }),
       });
       const payload = await readPayload(response);
@@ -312,6 +328,7 @@ export function QuizWorkspace() {
         throw new Error("The API returned an unexpected quiz.");
       }
       setQuiz(payload);
+      setFocusedQuizId(target ? payload.id : null);
       setAnswers({});
       setAttempt(null);
       setCurrentIndex(0);
@@ -401,6 +418,10 @@ export function QuizWorkspace() {
 
   return (
     <AppShell>
+      {courseId && (
+        <Link href={`/dashboard/courses?course=${encodeURIComponent(courseId)}`}
+          className="mb-4 inline-block text-sm font-semibold text-brand">Back to course</Link>
+      )}
       <section className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm font-semibold tracking-wide text-brand">PRACTICE WITH YOUR MATERIALS</p>
@@ -431,6 +452,24 @@ export function QuizWorkspace() {
         <p role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {error}
         </p>
+      )}
+
+      {view === "library" && practice && !isLoadingLibrary && (
+        <section className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
+          <h2 className="text-lg font-semibold text-ink">Practice this section</h2>
+          {focusDocument ? (
+            <>
+              <p className="mt-1 text-sm text-slate-700">
+                {focusDocument.title} · {practice.page_number != null
+                  ? `Page ${practice.page_number}` : `Passage ${(practice.chunk_index ?? 0) + 1}`}
+              </p>
+              <button type="button" onClick={() => void generateQuiz(practice)} disabled={isGenerating}
+                className="mt-3 rounded-xl bg-brand px-4 py-2 font-semibold text-white disabled:opacity-50">
+                {isGenerating ? "Generating practice…" : "Create 3 practice questions"}
+              </button>
+            </>
+          ) : <p className="mt-2 text-slate-600">This source is no longer available for practice.</p>}
+        </section>
       )}
 
       {view === "library" && (
@@ -666,6 +705,12 @@ export function QuizWorkspace() {
               >
                 Create a new quiz
               </button>
+              {practice?.course_id && focusedQuizId === quiz.id && (
+                <Link href={planHref(practice.course_id)}
+                  className="rounded-xl border border-indigo-200 px-5 py-2.5 text-sm font-semibold text-brand">
+                  Back to study plan
+                </Link>
+              )}
             </div>
           </div>
 
@@ -742,7 +787,7 @@ export function QuizWorkspace() {
         </section>
       )}
 
-      {isGeneratorOpen && view === "library" && (
+      {isGeneratorOpen && view === "library" && !isLoadingLibrary && (
         <div
           className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/30 p-4"
           onMouseDown={(event) => {
@@ -778,7 +823,7 @@ export function QuizWorkspace() {
               </button>
             </div>
 
-            <form onSubmit={generateQuiz} className="mt-6 space-y-5">
+            <form onSubmit={(event) => { event.preventDefault(); void generateQuiz(); }} className="mt-6 space-y-5">
               <div>
                 <label htmlFor="quiz-document" className="mb-2 block text-sm font-semibold text-ink">
                   Source document

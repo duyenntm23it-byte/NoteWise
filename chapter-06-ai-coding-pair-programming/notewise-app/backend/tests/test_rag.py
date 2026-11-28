@@ -159,7 +159,9 @@
 #     assert payload["answer"] == "The notes describe active recall. [1]"
 #     assert len(payload["citations"]) == 4
 #     assert [citation["chunk_index"] for citation in payload["citations"]] == [0, 1, 2, 3]
-#     assert all(citation["document_title"] == "Study guide.pdf" for citation in payload["citations"])
+#     assert all(
+#         citation["document_title"] == "Study guide.pdf" for citation in payload["citations"]
+#     )
 #     assert payload["citations"][0] == {
 #         "reference": 1,
 #         "document_id": str(document_id),
@@ -236,7 +238,7 @@ from app.models.base import Base
 from app.models.document import Document, DocumentChunk
 from app.models.user import User
 from app.services.embeddings import get_embedding_service
-from app.services.rag import get_answer_service
+from app.services.rag import GroundedAnswer, get_answer_service
 
 
 class FakeEmbeddingService:
@@ -253,11 +255,14 @@ class FakeAnswerService:
     def __init__(self) -> None:
         self.context: list[dict[str, object]] = []
         self.called = False
+        self.response = GroundedAnswer(
+            answer="The notes describe active recall. [1]", source_references=[1]
+        )
 
-    async def answer(self, question: str, context: list[dict[str, object]]) -> str:
+    async def answer(self, question: str, context: list[dict[str, object]]) -> GroundedAnswer:
         self.called = True
         self.context = context
-        return "The notes describe active recall. [1]"
+        return self.response
 
 
 @pytest_asyncio.fixture
@@ -384,32 +389,55 @@ async def test_query_retrieves_top_four_filtered_chunks_and_citations(rag_client
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["answer"] == "The notes describe active recall. [1]"
-    assert len(payload["citations"]) == 4
-    assert [citation["chunk_index"] for citation in payload["citations"]] == [0, 1, 2, 3]
-    assert all(citation["document_title"] == "Study guide.pdf" for citation in payload["citations"])
-    assert payload["citations"][0] == {
-        "reference": 1,
-        "document_id": str(document_id),
-        "document_title": "Study guide.pdf",
-        "chunk_index": 0,
-        "page_number": 1,
-        "content": "Relevant study note 0",
-    }
-    assert len(answer_service.context) == 4
-    assert answer_service.context[0]["content"] == "Relevant study note 0"
+    assert payload["citations"] == [
+        {
+            "reference": 1,
+            "document_id": str(document_id),
+            "document_title": "Study guide.pdf",
+            "chunk_index": 0,
+            "page_number": 1,
+            "content": "Relevant study note 0",
+        }
+    ]
+    assert [source["content"] for source in answer_service.context] == [
+        f"Relevant study note {index}" for index in range(4)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "source_references", "expected_references"),
+    [
+        ("The selected excerpts do not mention a scheduling app.", [], []),
+        ("The notes give a second example.", [2, 2, 9], [2]),
+    ],
+)
+async def test_query_returns_only_valid_referenced_citations(
+    rag_client, answer: str, source_references: list[int], expected_references: list[int]
+) -> None:
+    client, _, document_id, answer_service = rag_client
+    answer_service.response = GroundedAnswer(answer=answer, source_references=source_references)
+
+    response = await client.post(
+        "/api/v1/rag/query",
+        json={"question": "Question?", "document_ids": [str(document_id)]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == answer
+    assert [citation["reference"] for citation in response.json()["citations"]] == (
+        expected_references
+    )
 
 
 @pytest.mark.asyncio
 async def test_query_without_document_filter_still_scopes_to_current_user(rag_client) -> None:
-    client, _, _, _ = rag_client
+    client, _, _, answer_service = rag_client
 
     response = await client.post("/api/v1/rag/query", json={"question": "Question?"})
 
     assert response.status_code == 200
-    assert all(
-        citation["document_title"] != "Private notes.txt"
-        for citation in response.json()["citations"]
-    )
+    assert answer_service.context
+    assert all(source["document_title"] != "Private notes.txt" for source in answer_service.context)
 
 
 @pytest.mark.asyncio

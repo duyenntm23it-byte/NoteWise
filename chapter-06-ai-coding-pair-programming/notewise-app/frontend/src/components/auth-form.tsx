@@ -31,10 +31,11 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     try {
       if (isRegister) {
         await register(email.trim(), password);
+        router.replace("/login");
       } else {
         await login(email.trim(), password);
+        router.replace("/");
       }
-      router.replace("/");
     } catch (requestError) {
       setError(
         requestError instanceof Error

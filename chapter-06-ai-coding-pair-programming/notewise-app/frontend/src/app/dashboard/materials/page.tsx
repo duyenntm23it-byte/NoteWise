@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   description: "Upload and manage your NoteWise learning materials.",
 };
 
-export default function DashboardMaterialsPage() {
-  return <MaterialsHub />;
+export default async function DashboardMaterialsPage({ searchParams }: {
+  searchParams: Promise<{ course?: string | string[] }>;
+}) {
+  const { course } = await searchParams;
+  return <MaterialsHub courseId={typeof course === "string" ? course : undefined} />;
 }

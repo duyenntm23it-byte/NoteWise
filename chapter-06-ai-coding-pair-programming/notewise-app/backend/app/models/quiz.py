@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 class Quiz(Base):
     __tablename__ = "quizzes"
     __table_args__ = (
-        CheckConstraint("total_questions IN (5, 10)", name="ck_quizzes_total_questions"),
+        CheckConstraint("total_questions IN (3, 5, 10)", name="ck_quizzes_total_questions"),
         Index("ix_quizzes_user_created_at", "user_id", "created_at"),
     )
 

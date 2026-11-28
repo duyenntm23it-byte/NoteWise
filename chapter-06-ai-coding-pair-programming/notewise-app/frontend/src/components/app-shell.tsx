@@ -8,6 +8,8 @@ import { useAuth } from "@/components/auth-provider";
 
 const navigation = [
   { label: "Overview", href: "/", icon: "⌂" },
+  { label: "Courses", href: "/dashboard/courses", icon: "▤" },
+  { label: "Study Plan", href: "/dashboard/plan", icon: "◷" },
   { label: "Material Hub", href: "/dashboard/materials", icon: "▤" },
   { label: "Document Q&A", href: "/dashboard/chat", icon: "✳" },
   { label: "AI Quiz Player", href: "/dashboard/quiz", icon: "✳" },

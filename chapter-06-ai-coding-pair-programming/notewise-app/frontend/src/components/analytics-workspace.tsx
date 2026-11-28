@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
+import { practiceHref, type PracticeSource } from "@/lib/study";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const SESSION_EXPIRED = "Your session has expired. Please log out and sign in again.";
@@ -19,7 +20,7 @@ interface DocumentAnalytics {
   accuracy_percent: number | null;
 }
 
-interface WeakArea {
+interface WeakArea extends PracticeSource {
   document_id: string;
   document_title: string;
   topic_label: string;
@@ -338,7 +339,7 @@ export function AnalyticsWorkspace() {
           <div className="mt-4 rounded-2xl border border-emerald-100 bg-emerald-50/70 p-5">
             <p className="font-semibold text-emerald-900">No weak areas to review right now</p>
             <p className="mt-1 text-sm leading-6 text-emerald-800/80">
-              Complete a quiz to get topic-level practice suggestions.
+              Practice suggestions appear when you miss at least two questions on the same topic.
             </p>
           </div>
         ) : (
@@ -349,6 +350,7 @@ export function AnalyticsWorkspace() {
                 document: area.document_id,
                 q: question,
               });
+              const practice = practiceHref(area);
               return (
                 <article
                   key={`${area.document_id}-${area.topic_label}-${index}`}
@@ -379,6 +381,11 @@ export function AnalyticsWorkspace() {
                   >
                     Review now <span aria-hidden="true">→</span>
                   </Link>
+                  {practice && (
+                    <Link href={practice} className="mt-3 w-fit font-semibold text-brand hover:underline">
+                      Practice this section
+                    </Link>
+                  )}
                 </article>
               );
             })}

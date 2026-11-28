@@ -1,34 +1,51 @@
 # NoteWise
 
-Production-oriented starting point for NoteWise: a layered FastAPI API, a Next.js
-frontend, and PostgreSQL with the `pgvector` extension available.
+NoteWise is a local teaching demo for studying from course material. It uses a
+FastAPI API, a Next.js frontend, PostgreSQL with `pgvector`, and Gemini.
+
+[Demo script and sample PDF](../../docs/demo/KICH_BAN_DEMO.md) ·
+[Recorded demo and results](../../docs/demo/BAO_CAO_CHAY_DEMO.md)
 
 ## Local setup
 
-1. Copy `.env.example` to `.env` and set a strong `SECRET_KEY` and
-   `POSTGRES_PASSWORD`.
-2. Start PostgreSQL with `docker compose up -d db`.
-3. Start the API:
+Use Python 3.12, Node.js 20.9 or newer, and a PostgreSQL database with `pgvector`.
+The commands below use PowerShell. Start in this `notewise-app` folder.
+
+1. Copy `.env.example` to `.env` and set a unique `SECRET_KEY` of at least
+   32 characters. Set `DATABASE_URL` to the database for this local app.
+   Set `GOOGLE_API_KEY` to process materials and generate answers and quizzes.
+2. With Docker, set `POSTGRES_PASSWORD` and use that same password in
+   `DATABASE_URL`. Percent-encode reserved URL characters in the URL only.
+   Run `docker compose up -d db`, then check `docker compose ps db` for health.
+   With an existing PostgreSQL/pgvector instance, use its port and database
+   credentials in `DATABASE_URL`. The database owner must have permission to
+   enable the extension or an administrator can enable it before migration.
+3. From `notewise-app`, install backend dependencies, initialize the schema,
+   and start the API.
 
    ```powershell
    cd backend
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   alembic upgrade head
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   .\.venv\Scripts\python.exe -m alembic upgrade head
+   .\.venv\Scripts\python.exe -m alembic current
+   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
 
-4. Start the frontend in another terminal:
+4. Open another terminal in `notewise-app` and start the frontend.
 
    ```powershell
    cd frontend
-   npm install
-   npm run dev
+   npm.cmd ci
+   npm.cmd run dev -- --hostname 127.0.0.1
    ```
 
-The frontend runs at `http://localhost:3000`; the API health root and Swagger UI
-are available at `http://localhost:8000/` and `http://localhost:8000/docs`.
+Open `http://localhost:3000/login`. The API and Swagger are at
+`http://localhost:8000/` and `http://localhost:8000/docs`. The root API route
+only verifies the process starts. Register and sign in to check the database.
+For `http://127.0.0.1:3000`, include that exact origin in backend `CORS_ORIGINS`.
+To run the build as a local demo, use `npm.cmd run build` and
+`npm.cmd run start -- --hostname 127.0.0.1` in `frontend/`.
 
 ## Authentication
 
@@ -39,7 +56,8 @@ are available at `http://localhost:8000/` and `http://localhost:8000/docs`.
 - `GET /api/v1/auth/me` returns the authenticated user's public profile.
 
 Set `SECRET_KEY` to a unique random value of at least 32 characters before using
-authentication. The frontend keeps the access token in per-tab `sessionStorage`
+authentication. After registration, the web app returns to the sign-in page.
+The frontend keeps the sign-in token in per-tab `sessionStorage`
 and sends it as a bearer token; logging out clears the local session.
 
 ## Material Hub
@@ -61,9 +79,9 @@ The Material Hub is available at `/dashboard/materials`.
 ## Document Q&A
 
 - `POST /api/v1/rag/query` accepts a question and an optional `document_ids`
-  filter, retrieves the four closest ready chunks for the signed-in user, and
-  returns a grounded answer with citation references, document titles, chunk
-  indexes, page numbers, and the cited excerpt text.
+  filter and retrieves up to four ready chunks for the signed-in user. Gemini
+  returns the answer and source numbers. The API keeps the valid references and
+  returns the corresponding document titles, chunk indexes, page numbers, and excerpts.
 - The chat interface is available at `/dashboard/chat`. Select at least one
   ready document; clicking a citation opens its source excerpt.
 - The RAG search and answer generation both use `GOOGLE_API_KEY`. The endpoint
@@ -82,11 +100,42 @@ The Material Hub is available at `/dashboard/materials`.
 - The player is available at `/dashboard/quiz`. Configure `GOOGLE_API_KEY` for
   Gemini-powered question generation.
 
+## Guest demo, courses, and study plan
+
+- Open `/` signed out and select **Thử với bài giảng mẫu**. The sample quiz
+  is graded by Next.js and runs without a database account or Gemini.
+- Sign in and create a course in **Courses**. Choose **Upload to this course**
+  to upload a PDF or TXT directly into it, or add a file from the Material Hub.
+  From a ready course material, open Q&A or create a quiz with that file
+  selected. Set an exam date and daily study budget in the course settings.
+- **Study Plan** opens a rolling seven-day plan up to the exam date. It uses
+  the latest scored attempt per source page or passage and the learner's local
+  time. Open the exact extracted source or start a three-question practice
+  quiz. After submitting, return to the plan to see updated priority and the
+  six latest results per section.
+- This version adds Alembic revision `0006_study_courses`. Apply the
+  migrations before starting this version against an existing database.
+
 ## Checks
 
-Run backend tests from `backend/` with `pytest`. Create reviewed schema revisions
-with `alembic revision --autogenerate -m "describe change"` and apply them with
-`alembic upgrade head`.
+In `backend/`, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check
+```
+
+In `frontend/`, run:
+
+```powershell
+npm.cmd run lint
+npm.cmd run build
+.\node_modules\.bin\playwright.cmd install chromium
+.\node_modules\.bin\playwright.cmd test tests/dashboard.spec.ts tests/materials.spec.ts tests/metadata.spec.ts tests/quiz.spec.ts tests/study.spec.ts --project=chromium
+```
+
+The frontend command covers the NoteWise suite on Chromium. The repo also
+contains a generic Playwright example that visits an external site.
 
 Never commit `.env` or production credentials. Set `APP_ENV=production` and
 provide a non-placeholder secret before deploying the API.

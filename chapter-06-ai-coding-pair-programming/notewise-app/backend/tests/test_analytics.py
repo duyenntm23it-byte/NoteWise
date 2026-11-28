@@ -263,7 +263,7 @@ async def test_summary_uses_percentage_scores_and_per_document_accuracy(analytic
 
 
 @pytest.mark.asyncio
-async def test_unanswered_is_wrong_and_weak_areas_use_latest_attempt(
+async def test_weak_areas_require_two_missed_questions_in_latest_attempt(
     analytics_client,
 ) -> None:
     client, user_id, _, document_id, _, _, session_factory = analytics_client
@@ -311,17 +311,11 @@ async def test_unanswered_is_wrong_and_weak_areas_use_latest_attempt(
             "document_id": str(document_id),
             "document_title": "Biology",
             "topic_label": "Passage 3",
+            "page_number": None,
+            "chunk_index": 2,
             "wrong_count": 2,
             "total_count": 2,
             "sample_questions": ["Latest question 3", "Latest question 4"],
-        },
-        {
-            "document_id": str(document_id),
-            "document_title": "Biology",
-            "topic_label": "Page 4",
-            "wrong_count": 1,
-            "total_count": 2,
-            "sample_questions": ["Latest question 1"],
         },
     ]
     assert "correct_answer" not in response.text
@@ -359,6 +353,8 @@ async def test_weak_areas_group_general_and_limit_sample_questions(analytics_cli
             "document_id": str(document_id),
             "document_title": "Biology",
             "topic_label": "General",
+            "page_number": None,
+            "chunk_index": None,
             "wrong_count": 4,
             "total_count": 5,
             "sample_questions": [

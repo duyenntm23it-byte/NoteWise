@@ -1,23 +1,61 @@
-import { test, expect } from '@playwright/test';
+import { expect, test } from "@playwright/test";
 
-test.describe('Kiểm thử giao diện NoteWise', () => {
-  
-  test('Kiểm tra trang Auth và Đăng nhập thành công', async ({ page }) => {
-    // 1. Truy cập vào trang Auth/Đăng nhập
-    await page.goto('http://localhost:3000/login');
+import { authMeResponse, mockApi, mockToken, notFoundResponse } from "./api-mocks";
 
-    // 2. Điền thông tin Đăng nhập (thay selector/input phù hợp với giao diện của bạn)
-    await page.fill('input[type="email"]', 'duthinhuyen2005@gmail.com');
-    await page.fill('input[type="password"]', 'duthinhuyen2005');
+test("registration requires a separate sign-in before opening the dashboard", async ({ page }) => {
+  await mockApi(
+    page,
+    (url, method) => {
+      if (url.pathname === "/api/v1/auth/register" && method === "POST") {
+        return {
+          status: 201,
+          body: {
+            access_token: mockToken,
+            token_type: "bearer",
+            user: authMeResponse().body,
+          },
+        };
+      }
+      return notFoundResponse();
+    },
+    false,
+  );
 
-    // 3. Nhấn nút Đăng nhập
-    await page.click('button[type="submit"]');
+  await page.goto("/register");
+  await page.getByLabel("Email address").fill("learner@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("playwright-test-only");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
 
-    // 4. Kiểm tra xem có chuyển hướng thành công sang trang /dashboard không
-    await expect(page).toHaveURL('http://localhost:3000');
+  await expect(page).toHaveURL("/login");
+  await expect(page.getByRole("heading", { name: "Sign in to NoteWise" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("notewise_access_token"))).toBeNull();
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL("/login");
+});
 
-    // 5. Kiểm tra tiêu đề "NoteWise" có xuất hiện trên màn hình không
-    await expect(page.locator('h1')).toContainText('Welcome back');
-  });
+test("signs in and opens the dashboard", async ({ page }) => {
+  await mockApi(
+    page,
+    (url, method) => {
+      if (url.pathname === "/api/v1/auth/token" && method === "POST") {
+        return {
+          status: 200,
+          body: { access_token: mockToken, token_type: "bearer" },
+        };
+      }
+      if (url.pathname === "/api/v1/auth/me" && method === "GET") {
+        return authMeResponse();
+      }
+      return notFoundResponse();
+    },
+    false,
+  );
 
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill("learner@example.com");
+  await page.getByLabel("Password").fill("playwright-test-only");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });

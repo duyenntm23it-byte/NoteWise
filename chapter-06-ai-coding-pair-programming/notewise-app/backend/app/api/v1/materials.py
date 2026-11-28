@@ -4,15 +4,17 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import get_current_user
 from app.core.config import settings
 from app.core.db import get_db_session
-from app.models.document import Document, DocumentStatus
+from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.models.user import User
 from app.schemas.material import DocumentRead
+from app.schemas.study import ReviewSource
 from app.services.documents import (
     DocumentEmbeddingError,
     DocumentEmbeddingUnavailable,
@@ -91,6 +93,7 @@ async def upload_material(
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     embedding_service: Annotated[EmbeddingService, Depends(get_embedding_service)],
+    course_id: UUID | None = None,
 ) -> DocumentRead:
     title, file_type = _safe_upload_title(file.filename)
     content = await file.read(settings.max_upload_size_bytes + 1)
@@ -110,13 +113,17 @@ async def upload_material(
     storage_root = settings.document_storage_path.resolve()
     user_storage = storage_root / str(current_user.id)
     file_path = user_storage / f"{uuid4()}.{file_type}"
-    document = await create_processing_document(
-        session,
-        user_id=current_user.id,
-        title=title,
-        file_type=file_type,
-        file_path=file_path,
-    )
+    try:
+        document = await create_processing_document(
+            session,
+            user_id=current_user.id,
+            title=title,
+            file_type=file_type,
+            file_path=file_path,
+            course_id=course_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Course not found.") from exc
     try:
         await asyncio.to_thread(user_storage.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(file_path.write_bytes, content)
@@ -156,6 +163,33 @@ async def list_materials(
 ) -> list[DocumentRead]:
     documents = await list_user_documents(session, current_user.id)
     return [_document_read(document, chunk_count) for document, chunk_count in documents]
+
+
+@router.get("/{document_id}/source", response_model=list[str])
+async def read_source(
+    document_id: UUID,
+    source: Annotated[ReviewSource, Query()],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[str]:
+    query = (
+        select(DocumentChunk.content)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            Document.id == document_id,
+            Document.user_id == current_user.id,
+            Document.status == DocumentStatus.READY.value,
+        )
+        .order_by(DocumentChunk.chunk_index)
+    )
+    if source.page_number is not None:
+        query = query.where(DocumentChunk.page_number == source.page_number)
+    else:
+        query = query.where(DocumentChunk.chunk_index == source.chunk_index)
+    excerpts = list((await session.scalars(query)).all())
+    if not excerpts:
+        raise HTTPException(status_code=404, detail="Source not found.")
+    return excerpts
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import HomePage from "@/app/page";
+import { HomeWorkspace } from "@/components/home-workspace";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function DashboardPage() {
-  return <HomePage />;
+  return <HomeWorkspace requireAccount />;
 }

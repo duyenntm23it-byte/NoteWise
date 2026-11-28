@@ -2,6 +2,7 @@ import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from app.schemas.quiz import (
     QuizSummary,
     SubmittedAnswer,
 )
+from app.schemas.study import ReviewSource
 from app.services.rag import GeminiAnswerService
 
 MAX_CONTEXT_CHARS = 12_000
@@ -219,6 +221,7 @@ async def generate_document_quiz(
     document_id: UUID,
     num_questions: int,
     generator: QuizGenerator,
+    focus: ReviewSource | None = None,
 ) -> QuizRead:
     document = await session.scalar(
         select(Document).where(Document.id == document_id, Document.user_id == user_id)
@@ -228,16 +231,20 @@ async def generate_document_quiz(
     if document.status != DocumentStatus.READY.value:
         raise QuizDocumentNotReady("Document is not ready for quiz generation.")
 
-    chunks_result = await session.scalars(
-        select(DocumentChunk)
-        .where(DocumentChunk.document_id == document.id)
-        .order_by(DocumentChunk.chunk_index)
-    )
+    chunks_query = select(DocumentChunk).where(DocumentChunk.document_id == document.id)
+    label = "Quiz"
+    if focus is not None:
+        if focus.page_number is not None:
+            chunks_query = chunks_query.where(DocumentChunk.page_number == focus.page_number)
+            label = f"Page {focus.page_number} Practice"
+        elif focus.chunk_index is not None:
+            chunks_query = chunks_query.where(DocumentChunk.chunk_index == focus.chunk_index)
+            label = f"Passage {focus.chunk_index + 1} Practice"
+    chunks_result = await session.scalars(chunks_query.order_by(DocumentChunk.chunk_index))
     context = select_even_context(chunks_result.all())
     if not context:
         raise QuizDocumentEmpty("This document has no content available for quiz generation.")
 
-    document_title = document.title
     await session.commit()
 
     generated: GeneratedQuiz | None = None
@@ -261,7 +268,7 @@ async def generate_document_quiz(
     quiz = Quiz(
         user_id=user_id,
         document_id=document_id,
-        title=f"{document_title[:250]} Quiz",
+        title=label,
         total_questions=num_questions,
         questions=[
             QuizQuestion(
@@ -290,7 +297,7 @@ async def generate_document_quiz(
         if persisted_document.status != DocumentStatus.READY.value:
             raise QuizDocumentNotReady("Document is not ready for quiz generation.")
         session.add(quiz)
-        quiz.title = f"{persisted_document.title[:250]} Quiz"
+        quiz.title = f"{persisted_document.title[:254 - len(label)]} {label}"
         await session.flush()
     return player_quiz_read(quiz)
 
@@ -390,6 +397,7 @@ async def submit_quiz_answers(
         )
         if persisted_quiz is None:
             raise LookupError("Quiz not found.")
+        attempt.completed_at = datetime.now(UTC)
         session.add(attempt)
         await session.flush()
     return QuizAttemptRead(score=score, total=total, results=result_items)

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -93,6 +94,7 @@ export function ChatWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedDocumentId = searchParams.get("document");
+  const courseId = searchParams.get("course");
   const requestedQuestion = searchParams.get("q");
   const { user, isLoading, sessionError } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -139,8 +141,8 @@ export function ChatWorkspace() {
           payload.filter(isDocumentItem).filter((document) => document.status === "ready")
             .map((document) => document.id),
         );
-        if (requestedDocumentId && readyIds.has(requestedDocumentId)) {
-          return [requestedDocumentId];
+        if (requestedDocumentId) {
+          return readyIds.has(requestedDocumentId) ? [requestedDocumentId] : [];
         }
         const stillReady = current.filter((id) => readyIds.has(id));
         return stillReady.length > 0
@@ -251,6 +253,10 @@ export function ChatWorkspace() {
 
   return (
     <AppShell>
+      {courseId && (
+        <Link href={`/dashboard/courses?course=${encodeURIComponent(courseId)}`}
+          className="mb-4 inline-block text-sm font-semibold text-brand">Back to course</Link>
+      )}
       <section className="mb-7">
         <p className="text-sm font-semibold tracking-wide text-brand">GROUNDED IN YOUR LIBRARY</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">

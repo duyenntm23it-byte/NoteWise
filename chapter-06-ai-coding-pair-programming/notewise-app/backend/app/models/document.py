@@ -41,6 +41,10 @@ class Document(Base):
     user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    course_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("courses.id", name="fk_documents_course_id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     file_type: Mapped[str] = mapped_column(String(10), nullable=False)

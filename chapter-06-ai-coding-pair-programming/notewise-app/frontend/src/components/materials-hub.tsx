@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -55,7 +56,7 @@ function getApiError(value: unknown): string {
   return "The request could not be completed. Please try again.";
 }
 
-export function MaterialsHub() {
+export function MaterialsHub({ courseId }: { courseId?: string }) {
   const router = useRouter();
   const { user, isLoading, sessionError } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -131,7 +132,8 @@ export function MaterialsHub() {
     body.append("file", file);
     setUploadProgress({ fileName: file.name, percent: 0, processing: false });
 
-    request.open("POST", `${API_BASE_URL}/api/v1/materials/upload`);
+    const query = courseId ? `?course_id=${encodeURIComponent(courseId)}` : "";
+    request.open("POST", `${API_BASE_URL}/api/v1/materials/upload${query}`);
     request.setRequestHeader("Authorization", `Bearer ${token}`);
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) {
@@ -155,6 +157,10 @@ export function MaterialsHub() {
         setUploadProgress(null);
         const message = getApiError(payload);
         void loadDocuments().finally(() => setError(message));
+        return;
+      }
+      if (courseId) {
+        router.push(`/dashboard/courses?course=${encodeURIComponent(courseId)}`);
         return;
       }
       setUploadProgress({ fileName: file.name, percent: 100, processing: false });
@@ -241,6 +247,14 @@ export function MaterialsHub() {
           {documents.length} {documents.length === 1 ? "document" : "documents"}
         </span>
       </section>
+
+      {courseId && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4 text-sm">
+          <p>This upload will be added to the selected course.</p>
+          <Link href={`/dashboard/courses?course=${encodeURIComponent(courseId)}`}
+            className="font-semibold text-brand">Back to course</Link>
+        </div>
+      )}
 
       <section className="mt-8">
         <label

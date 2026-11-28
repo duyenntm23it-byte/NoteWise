@@ -64,10 +64,6 @@ class Settings(BaseSettings):
     document_storage_path: Path = Path("storage/uploads")
     max_upload_size_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
 
-    # Giữ lại để code cũ nào còn tham chiếu không bị lỗi AttributeError
-    openai_api_key: SecretStr | None = None
-
-    # Google Gemini API key (lấy miễn phí tại Google AI Studio)
     google_api_key: SecretStr | None = None
 
     database_url: str = (

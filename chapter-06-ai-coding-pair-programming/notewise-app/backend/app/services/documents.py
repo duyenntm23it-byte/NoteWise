@@ -19,6 +19,7 @@ from app.services.embeddings import (
     EmbeddingServiceUnavailable,
     validate_embedding_dimensions,
 )
+from app.services.study import get_owned_course
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
@@ -123,15 +124,21 @@ async def create_processing_document(
     title: str,
     file_type: str,
     file_path: Path,
+    course_id: UUID | None = None,
 ) -> Document:
     document = Document(
         user_id=user_id,
+        course_id=course_id,
         title=title,
         file_type=file_type,
         file_path=str(file_path),
         status=DocumentStatus.PROCESSING.value,
     )
     async with session.begin():
+        if course_id is not None:
+            course = await get_owned_course(session, user_id, course_id, lock=True)
+            if course is None:
+                raise LookupError("Course not found.")
         session.add(document)
         await session.flush()
     return document

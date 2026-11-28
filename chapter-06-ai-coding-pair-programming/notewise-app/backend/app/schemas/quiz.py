@@ -4,13 +4,20 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from app.schemas.study import ReviewSource
+
 
 class QuizGenerateRequest(BaseModel):
     document_id: UUID
     num_questions: Annotated[int, Field(strict=True)]
+    focus: ReviewSource | None = None
 
     @model_validator(mode="after")
     def validate_question_count(self) -> "QuizGenerateRequest":
+        if self.focus is not None:
+            if self.num_questions != 3:
+                raise ValueError("Focused practice requires exactly 3 questions.")
+            return self
         if self.num_questions not in {5, 10}:
             raise ValueError("num_questions must be 5 or 10.")
         return self

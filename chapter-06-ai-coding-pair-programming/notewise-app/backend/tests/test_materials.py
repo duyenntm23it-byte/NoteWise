@@ -114,6 +114,33 @@ async def material_client(
 
 
 @pytest.mark.asyncio
+async def test_course_upload_assigns_material_and_rejects_unknown_course(material_client) -> None:
+    client, _, storage = material_client
+    unknown = await client.post(
+        "/api/v1/materials/upload",
+        params={"course_id": str(uuid4())},
+        files={"file": ("lecture.txt", b"Course material.", "text/plain")},
+    )
+    assert unknown.status_code == 404
+    assert not list(storage.iterdir())
+
+    course = await client.post("/api/v1/courses/", json={"name": "Databases"})
+    assert course.status_code == 201
+    course_id = course.json()["id"]
+    upload = await client.post(
+        "/api/v1/materials/upload",
+        params={"course_id": course_id},
+        files={"file": ("lecture.txt", b"Course material.", "text/plain")},
+    )
+    assert upload.status_code == 201
+    courses = await client.get("/api/v1/courses/")
+    assert courses.json()["materials"] == [{
+        "id": upload.json()["id"], "title": "lecture.txt", "status": "ready",
+        "course_id": course_id,
+    }]
+
+
+@pytest.mark.asyncio
 async def test_upload_txt_chunks_and_embeds_material(material_client) -> None:
     client, _, _ = material_client
     content = ("This is a useful learning note. " * 100).encode()
