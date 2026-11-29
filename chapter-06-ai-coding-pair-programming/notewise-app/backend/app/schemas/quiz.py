@@ -8,18 +8,25 @@ from app.schemas.study import ReviewSource
 
 
 class QuizGenerateRequest(BaseModel):
-    document_id: UUID
+    document_id: UUID | None = None
+    document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=3)
     num_questions: Annotated[int, Field(strict=True)]
     focus: ReviewSource | None = None
 
     @model_validator(mode="after")
     def validate_question_count(self) -> "QuizGenerateRequest":
+        if (self.document_id is None) == (self.document_ids is None):
+            raise ValueError("Choose one source or a list of sources.")
+        if self.document_ids and len(set(self.document_ids)) != len(self.document_ids):
+            raise ValueError("Choose distinct source documents.")
+        if self.focus is not None and self.document_id is None:
+            raise ValueError("Focused practice requires one document.")
         if self.focus is not None:
             if self.num_questions != 3:
                 raise ValueError("Focused practice requires exactly 3 questions.")
             return self
-        if self.num_questions not in {5, 10}:
-            raise ValueError("num_questions must be 5 or 10.")
+        if not 5 <= self.num_questions <= 50:
+            raise ValueError("num_questions must be between 5 and 50.")
         return self
 
 
@@ -56,6 +63,27 @@ class GeneratedQuiz(BaseModel):
     questions: list[GeneratedQuestion]
 
 
+class ImportSource(BaseModel):
+    document_id: UUID
+
+
+class DraftQuestion(BaseModel):
+    question_text: str = Field(min_length=1, max_length=4000)
+    options: list[str] = Field(min_length=4, max_length=4)
+    correct_answer: Annotated[StrictInt, Field(ge=0, le=3)] | None = None
+    source_page_number: int | None = Field(default=None, ge=1)
+
+
+class ImportQuizRequest(ImportSource):
+    questions: list[DraftQuestion] = Field(min_length=1, max_length=50)
+
+
+class ImportPreview(BaseModel):
+    questions: list[DraftQuestion]
+    detected: int
+    skipped: int
+
+
 class QuizQuestionRead(BaseModel):
     id: UUID
     position: int
@@ -76,6 +104,11 @@ class QuizSummary(BaseModel):
     total_questions: int
     created_at: datetime
     latest_score: int | None
+    document_id: UUID
+    document_title: str
+    course_id: UUID | None
+    course_name: str | None
+    kind: str
 
 
 class SubmittedAnswer(BaseModel):
@@ -84,7 +117,7 @@ class SubmittedAnswer(BaseModel):
 
 
 class QuizSubmitRequest(BaseModel):
-    answers: list[SubmittedAnswer] = Field(max_length=10)
+    answers: list[SubmittedAnswer] = Field(max_length=50)
 
     @model_validator(mode="after")
     def question_ids_must_be_unique(self) -> "QuizSubmitRequest":
@@ -104,6 +137,7 @@ class QuizQuestionResult(BaseModel):
     is_correct: bool
     explanation: str
     source_document_title: str
+    source_document_id: UUID | None = None
     source_chunk_index: int | None
     source_page_number: int | None
 

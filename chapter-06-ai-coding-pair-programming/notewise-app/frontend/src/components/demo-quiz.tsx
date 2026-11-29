@@ -36,7 +36,7 @@ export function DemoQuiz({ questions, pdf }: { questions: DemoQuestion[]; pdf: s
       {questions.map(({ id, prompt, options }, index) => {
         const result = results?.find((item) => item.id === id);
         return (
-          <fieldset key={id} disabled={sending || Boolean(results)} className="mt-5 rounded-2xl border border-slate-200 bg-white px-5 pb-4">
+          <fieldset key={id} disabled={sending || Boolean(results)} className="mt-5 rounded-lg border border-line bg-white px-5 pb-4">
             <legend className="px-2 font-semibold">{index + 1}. {prompt}</legend>
             <div className="mt-2 grid gap-2">
               {options.map((option, optionIndex) => (
@@ -61,17 +61,17 @@ export function DemoQuiz({ questions, pdf }: { questions: DemoQuestion[]; pdf: s
       })}
       {error && <p role="alert" className="mt-4 text-rose-700">{error}</p>}
       {results ? (
-        <section className="mt-6 rounded-2xl bg-indigo-50 p-5">
+        <section className="mt-6 rounded-lg bg-indigo-50 p-5">
           <h2 aria-live="polite" className="text-xl font-semibold">Kết quả {results.filter((item) => item.correct).length}/{questions.length}</h2>
           <div className="mt-4 flex flex-wrap items-center gap-4">
-            <Link href="/register" className="rounded-xl bg-brand px-4 py-2 text-white">Ôn với tài liệu của bạn</Link>
+            <Link href="/register" className="rounded-md bg-brand px-4 py-2 text-white">Ôn với tài liệu của bạn</Link>
             <button type="button" onClick={() => { setAnswers({}); setResults(null); }} className="font-semibold text-brand">
               Làm lại
             </button>
           </div>
         </section>
       ) : (
-        <button type="submit" disabled={sending} className="mt-6 rounded-xl bg-brand px-5 py-3 font-semibold text-white disabled:opacity-50">
+        <button type="submit" disabled={sending} className="mt-6 rounded-md bg-brand px-5 py-3 font-semibold text-white disabled:opacity-50">
           {sending ? "Đang chấm…" : "Nộp bài"}
         </button>
       )}

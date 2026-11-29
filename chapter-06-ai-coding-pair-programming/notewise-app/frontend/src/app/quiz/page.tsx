@@ -1,10 +1,5 @@
-import { FeaturePlaceholder } from "@/components/feature-placeholder";
+import { redirect } from "next/navigation";
 
 export default function QuizPage() {
-  return (
-    <FeaturePlaceholder
-      title="AI Quiz Player"
-      description="Practice with quizzes created from your own learning materials."
-    />
-  );
+  redirect("/dashboard/quiz");
 }

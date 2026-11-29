@@ -1,6 +1,7 @@
 
 # Playwright
 node_modules/
+*.tsbuildinfo
 /test-results/
 /playwright-report/
 /blob-report/

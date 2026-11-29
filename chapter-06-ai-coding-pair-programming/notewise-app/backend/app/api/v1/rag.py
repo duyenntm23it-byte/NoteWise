@@ -34,11 +34,14 @@ async def query_documents(
     answer_service: Annotated[AnswerService, Depends(get_answer_service)],
 ) -> RagAnswer:
     try:
-        answer, citations = await answer_question(
+        answer, citations, general_knowledge = await answer_question(
             session,
             user_id=current_user.id,
             question=payload.question,
             document_ids=payload.document_ids,
+            course_id=payload.course_id,
+            history=payload.history,
+            use_general_knowledge=payload.use_general_knowledge,
             embedding_service=embedding_service,
             answer_service=answer_service,
         )
@@ -70,5 +73,6 @@ async def query_documents(
 
     return RagAnswer(
         answer=answer,
+        general_knowledge=general_knowledge,
         citations=[CitationRead.model_validate(citation) for citation in citations],
     )

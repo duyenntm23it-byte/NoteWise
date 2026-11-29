@@ -238,7 +238,7 @@ from app.models.base import Base
 from app.models.document import Document, DocumentChunk
 from app.models.user import User
 from app.services.embeddings import get_embedding_service
-from app.services.rag import GroundedAnswer, get_answer_service
+from app.services.rag import CourseAnswer, CourseAnswerContext, GroundedAnswer, get_answer_service
 
 
 class FakeEmbeddingService:
@@ -255,6 +255,7 @@ class FakeAnswerService:
     def __init__(self) -> None:
         self.context: list[dict[str, object]] = []
         self.called = False
+        self.scope: CourseAnswerContext | None = None
         self.response = GroundedAnswer(
             answer="The notes describe active recall. [1]", source_references=[1]
         )
@@ -263,6 +264,17 @@ class FakeAnswerService:
         self.called = True
         self.context = context
         return self.response
+
+    async def answer_in_course(
+        self, question: str, context: list[dict[str, object]], scope: CourseAnswerContext
+    ) -> CourseAnswer:
+        self.scope = scope
+        result = await self.answer(question, context)
+        return CourseAnswer(
+            **result.model_dump(),
+            in_scope=question != "What did you eat?",
+            general_knowledge="Example from general knowledge.",
+        )
 
 
 @pytest_asyncio.fixture
@@ -474,3 +486,39 @@ async def test_query_rejects_document_ids_not_owned_by_user(rag_client) -> None:
     )
 
     assert response.status_code == 404
+
+@pytest.mark.asyncio
+async def test_course_chat_scopes_documents_history_and_opt_in(rag_client) -> None:
+    client, _, document_id, answer_service = rag_client
+    course = await client.post("/api/v1/courses/", json={"name": "Study methods"})
+    assert course.status_code == 201
+    course_id = course.json()["id"]
+    assigned = await client.put(f"/api/v1/courses/{course_id}/materials/{document_id}")
+    assert assigned.status_code == 200
+
+    request = {
+        "course_id": course_id,
+        "question": "Can you explain your earlier example?",
+        "history": [{"role": "assistant", "content": "Here is an example about active recall."}],
+    }
+    reply = await client.post("/api/v1/rag/query", json=request)
+    assert reply.status_code == 200
+    assert reply.json()["general_knowledge"] is None
+    assert {item["document_title"] for item in answer_service.context} == {"Study guide.pdf"}
+    assert answer_service.scope is not None
+    assert answer_service.scope.history[0].role == "assistant"
+
+    request["use_general_knowledge"] = True
+    reply = await client.post("/api/v1/rag/query", json=request)
+    assert reply.json()["general_knowledge"] == "Example from general knowledge."
+    assert reply.json()["citations"]
+    reply = await client.post(
+        "/api/v1/rag/query", json={**request, "question": "What did you eat?"}
+    )
+    assert reply.json()["general_knowledge"] is None
+    assert reply.json()["citations"] == []
+
+    other = await client.get("/api/v1/courses/")
+    other_id = next(item["id"] for item in other.json()["materials"] if item["course_id"] is None)
+    reply = await client.post("/api/v1/rag/query", json={**request, "document_ids": [other_id]})
+    assert reply.status_code == 404

@@ -95,6 +95,10 @@ The Material Hub is available at `/dashboard/materials`.
   retaining each question's chunk and page citation.
 - `GET /api/v1/quizzes/` lists the signed-in user's quizzes and latest scores.
   `GET /api/v1/quizzes/{id}` returns player-safe questions without answer keys.
+- `GET /api/v1/quizzes/{id}/latest-attempt` reads the user's latest submitted
+  result. **Hôm nay** and **Bộ đề** use it to reopen the exact questions the
+  learner got wrong or left blank. Review rounds stay in the current session
+  and the latest full-deck score stays in PostgreSQL.
 - `POST /api/v1/quizzes/{id}/submit` grades answers on the server, persists an
   attempt, and returns explanations with source document and page details.
 - The player is available at `/dashboard/quiz`. Configure `GOOGLE_API_KEY` for
@@ -102,13 +106,13 @@ The Material Hub is available at `/dashboard/materials`.
 
 ## Guest demo, courses, and study plan
 
-- Open `/` signed out and select **Thử với bài giảng mẫu**. The sample quiz
+- Open `/demo` directly for the sample lesson. The sample quiz
   is graded by Next.js and runs without a database account or Gemini.
 - Sign in and create a course in **Courses**. Choose **Upload to this course**
   to upload a PDF or TXT directly into it, or add a file from the Material Hub.
   From a ready course material, open Q&A or create a quiz with that file
   selected. Set an exam date and daily study budget in the course settings.
-- **Study Plan** opens a rolling seven-day plan up to the exam date. It uses
+- Existing **Study Plan** links open a rolling seven-day plan up to the exam date. It uses
   the latest scored attempt per source page or passage and the learner's local
   time. Open the exact extracted source or start a three-question practice
   quiz. After submitting, return to the plan to see updated priority and the
@@ -139,3 +143,6 @@ contains a generic Playwright example that visits an external site.
 
 Never commit `.env` or production credentials. Set `APP_ENV=production` and
 provide a non-placeholder secret before deploying the API.
+
+See the [Railway deployment guide](deploy/RAILWAY.md) for packaging the current
+working tree, setting up a fresh pgvector database, and preserving uploaded PDFs.

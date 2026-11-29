@@ -4,12 +4,12 @@ test.use({ javaScriptEnabled: false });
 
 const pages = [
   { path: "/", title: "NoteWise" },
-  { path: "/login", title: "Sign in | NoteWise" },
-  { path: "/dashboard", title: "Dashboard | NoteWise" },
-  { path: "/dashboard/materials", title: "Material Hub | NoteWise" },
-  { path: "/dashboard/chat", title: "Document Q&A | NoteWise" },
-  { path: "/dashboard/quiz", title: "AI Quiz Player | NoteWise" },
-  { path: "/dashboard/analytics", title: "Analytics | NoteWise" },
+  { path: "/login", title: "Đăng nhập | NoteWise" },
+  { path: "/dashboard", title: "Hôm nay | NoteWise" },
+  { path: "/dashboard/materials", title: "Kho tài liệu | NoteWise" },
+  { path: "/dashboard/chat", title: "Hỏi đáp tài liệu | NoteWise" },
+  { path: "/dashboard/quiz", title: "Quiz | NoteWise" },
+  { path: "/dashboard/analytics", title: "Tiến độ | NoteWise" },
 ];
 
 for (const pageInfo of pages) {

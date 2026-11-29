@@ -3,10 +3,15 @@ module.exports = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
     extend: {
+      fontFamily: {
+        label: ['"Inter Variable"', '"Be Vietnam Pro"', 'sans-serif'],
+      },
       colors: {
-        ink: "#17212b",
-        paper: "#f7f8fa",
-        brand: "#4f6bed",
+        ink: "#131d2b",
+        paper: "#f5f6fb",
+        brand: "#1e1b4b",
+        accent: "#4f46e5",
+        line: "#e7e9f2",
       },
     },
   },

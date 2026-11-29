@@ -56,9 +56,9 @@ test("shows materials in processing, ready and failed states", async ({ page }) 
   await expect(page.getByText("Processing lecture.pdf")).toBeVisible();
   await expect(page.getByText("Ready lecture.pdf")).toBeVisible();
   await expect(page.getByText("Failed upload.txt")).toBeVisible();
-  await expect(page.getByText("Processing", { exact: true })).toBeVisible();
-  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
-  await expect(page.getByText("Failed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Đang xử lý", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sẵn sàng", { exact: true })).toBeVisible();
+  await expect(page.getByText("Thất bại", { exact: true })).toBeVisible();
 });
 
 test("removes a material after confirming deletion", async ({ page }) => {
@@ -69,7 +69,7 @@ test("removes a material after confirming deletion", async ({ page }) => {
   page.once("dialog", (dialog) => {
     void dialog.accept();
   });
-  await page.getByRole("button", { name: "Delete Ready lecture.pdf" }).click();
+  await page.getByRole("button", { name: "Xóa Ready lecture.pdf" }).click();
 
   await expect(page.getByText("Ready lecture.pdf")).toHaveCount(0);
   await expect(page.getByText("Processing lecture.pdf")).toBeVisible();

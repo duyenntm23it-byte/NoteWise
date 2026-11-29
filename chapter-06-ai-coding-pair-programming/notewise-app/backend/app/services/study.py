@@ -53,10 +53,14 @@ async def get_study_topics(
             history=[],
         )
 
+    source_document_id = case(
+        (QuizQuestion.source_document_title.is_(None), Quiz.document_id),
+        else_=QuizQuestion.source_document_id,
+    )
     quiz_questions = await session.execute(
-        select(Quiz.document_id, Quiz.total_questions, QuizQuestion)
+        select(source_document_id, Quiz.total_questions, Quiz.kind, QuizQuestion)
         .join(Quiz, Quiz.id == QuizQuestion.quiz_id)
-        .join(Document, Document.id == Quiz.document_id)
+        .join(Document, Document.id == source_document_id)
         .where(
             Quiz.user_id == user_id,
             Document.user_id == user_id,
@@ -65,13 +69,13 @@ async def get_study_topics(
     )
     questions_by_quiz: dict[UUID, list[tuple[TopicKey, QuizQuestion]]] = defaultdict(list)
     focused_quiz_ids: set[UUID] = set()
-    for document_id, total_questions, question in quiz_questions:
+    for document_id, total_questions, kind, question in quiz_questions:
         page = question.source_page_number
         chunk = question.source_chunk_index if page is None else None
         key = (document_id, page, chunk)
         if key in topics:
             questions_by_quiz[question.quiz_id].append((key, question))
-            if total_questions == 3:
+            if kind == "practice" or (kind == "legacy" and total_questions == 3):
                 focused_quiz_ids.add(question.quiz_id)
 
     if not questions_by_quiz:

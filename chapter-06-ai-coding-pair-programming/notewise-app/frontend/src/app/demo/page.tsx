@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Brand } from "@/components/app-shell";
 
 import { DemoQuiz } from "@/components/demo-quiz";
 import { demoQuestions } from "@/lib/demo-lesson";
@@ -10,20 +10,20 @@ const pdf = "/demo/phuong-phap-on-tap.pdf";
 
 export default function DemoPage() {
   return (
-    <main lang="vi" className="min-h-screen bg-slate-50 px-5 py-10 text-slate-900">
+    <main lang="vi" className="min-h-screen bg-paper px-5 py-10 text-slate-900">
       <div className="mx-auto max-w-3xl">
-        <Link href="/" className="font-semibold text-brand">← NoteWise</Link>
-        <header className="mt-7 rounded-3xl bg-indigo-950 px-6 py-8 text-white sm:px-9">
+        <Brand />
+        <header className="mt-7 rounded-lg border border-line border-t-4 border-t-accent bg-white px-6 py-8 sm:px-9">
           <h1 className="text-3xl font-bold sm:text-4xl">Học thử với bài giảng mẫu</h1>
-          <p className="mt-3 max-w-xl text-indigo-100">
+          <p className="mt-3 max-w-xl text-slate-600">
             Đọc bài Phương pháp ôn tập, đối chiếu một câu trả lời với trang nguồn rồi làm quiz ba câu.
           </p>
           <a href={pdf} target="_blank" rel="noreferrer"
-            className="mt-5 inline-block rounded-xl bg-white px-4 py-2 font-semibold text-indigo-950">
+            className="mt-5 inline-block rounded-md bg-brand px-4 py-2 font-semibold text-white">
             Mở PDF mẫu
           </a>
         </header>
-        <section className="mt-7 border-b border-slate-200 px-1 pb-7" aria-labelledby="sample-answer">
+        <section className="mt-7 rounded-lg border border-line bg-white p-5 sm:p-7" aria-labelledby="sample-answer">
           <h2 id="sample-answer" className="text-xl font-semibold">Bài giảng gợi ý ôn vào những ngày nào?</h2>
           <p className="mt-2 leading-7">Tài liệu minh họa ôn vào ngày 1, ngày 3 và ngày 7 sau buổi học.</p>
           <details className="mt-3">

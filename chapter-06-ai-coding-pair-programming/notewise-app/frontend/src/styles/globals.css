@@ -3,20 +3,21 @@
 
 :root {
   color-scheme: light;
-  font-family: Arial, Helvetica, sans-serif;
-}
-
-* {
-  box-sizing: border-box;
+  font-family: "Be Vietnam Pro", system-ui, sans-serif;
 }
 
 body {
   margin: 0;
-  background: #f7f8fa;
-  color: #17212b;
+  background: #f5f6fb;
+  color: #131d2b;
 }
 
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 3px;
 }

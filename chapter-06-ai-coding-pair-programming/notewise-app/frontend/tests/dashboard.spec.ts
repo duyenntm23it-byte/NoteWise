@@ -22,12 +22,12 @@ test("registration requires a separate sign-in before opening the dashboard", as
   );
 
   await page.goto("/register");
-  await page.getByLabel("Email address").fill("learner@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("playwright-test-only");
-  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Email").fill("learner@example.com");
+  await page.getByLabel("Mật khẩu", { exact: true }).fill("playwright-test-only");
+  await page.getByRole("button", { name: "Tạo tài khoản", exact: true }).click();
 
   await expect(page).toHaveURL("/login");
-  await expect(page.getByRole("heading", { name: "Sign in to NoteWise" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Đăng nhập" })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("notewise_access_token"))).toBeNull();
   await page.goto("/dashboard");
   await expect(page).toHaveURL("/login");
@@ -46,16 +46,23 @@ test("signs in and opens the dashboard", async ({ page }) => {
       if (url.pathname === "/api/v1/auth/me" && method === "GET") {
         return authMeResponse();
       }
+      if (url.pathname === "/api/v1/courses/") {
+        return { status: 200, body: { courses: [], materials: [] } };
+      }
+      if (url.pathname === "/api/v1/quizzes/") {
+        return { status: 200, body: [] };
+      }
       return notFoundResponse();
     },
     false,
   );
 
   await page.goto("/login");
-  await page.getByLabel("Email address").fill("learner@example.com");
-  await page.getByLabel("Password").fill("playwright-test-only");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Email").fill("learner@example.com");
+  await page.getByLabel("Mật khẩu").fill("playwright-test-only");
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
 
   await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Hôm nay" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Tạo môn học" })).toHaveAttribute("href", "/dashboard/courses?new=1");
 });

@@ -1,10 +1,5 @@
-import { FeaturePlaceholder } from "@/components/feature-placeholder";
+import { redirect } from "next/navigation";
 
 export default function MaterialsPage() {
-  return (
-    <FeaturePlaceholder
-      title="Material Hub"
-      description="Manage your learning materials and explore answers grounded in your documents."
-    />
-  );
+  redirect("/dashboard/materials");
 }

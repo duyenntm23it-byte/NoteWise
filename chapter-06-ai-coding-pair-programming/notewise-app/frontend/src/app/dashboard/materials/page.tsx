@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { MaterialsHub } from "@/components/materials-hub";
 
 export const metadata: Metadata = {
-  title: "Material Hub",
-  description: "Upload and manage your NoteWise learning materials.",
+  title: "Kho tài liệu",
+  description: "Tải lên và quản lý tài liệu NoteWise.",
 };
 
 export default async function DashboardMaterialsPage({ searchParams }: {

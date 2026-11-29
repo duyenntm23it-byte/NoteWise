@@ -4,8 +4,8 @@ import { QuizWorkspace } from "@/components/quiz-workspace";
 import type { PracticeTarget } from "@/lib/study";
 
 export const metadata: Metadata = {
-  title: "AI Quiz Player",
-  description: "Generate and play quizzes grounded in your NoteWise learning materials.",
+  title: "Quiz",
+  description: "Tạo quiz và luyện tập từ tài liệu NoteWise.",
 };
 
 export default async function DashboardQuizPage({ searchParams }: {
@@ -27,5 +27,10 @@ export default async function DashboardQuizPage({ searchParams }: {
 
   const documentId = typeof params.document === "string" ? params.document : undefined;
   const courseId = typeof params.course === "string" ? params.course : undefined;
-  return <QuizWorkspace practice={practice} documentId={documentId} courseId={courseId} />;
+  const reviewId = typeof params.review === "string" ? params.review : undefined;
+  const resultId = typeof params.result === "string" ? params.result : undefined;
+  const initialQuiz = resultId ? { id: resultId, mode: "result" as const }
+    : reviewId ? { id: reviewId, mode: "review" as const } : undefined;
+  return <QuizWorkspace key={initialQuiz && `${initialQuiz.mode}:${initialQuiz.id}`} initialQuiz={initialQuiz}
+    practice={practice} documentId={documentId} courseId={courseId} />;
 }

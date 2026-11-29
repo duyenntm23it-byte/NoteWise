@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth-form";
 
 export const metadata: Metadata = {
-  title: "Sign in",
-  description: "Sign in to your NoteWise learning workspace.",
+  title: "Đăng nhập",
+  description: "Đăng nhập vào khu vực ôn tập NoteWise.",
   robots: { index: false, follow: false },
 };
 

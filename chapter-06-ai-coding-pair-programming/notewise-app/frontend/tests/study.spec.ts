@@ -25,23 +25,32 @@ test("course upload returns to that course and opens a quiz for the uploaded fil
     return notFoundResponse();
   });
   await page.goto("/dashboard/courses?course=sql");
-  await page.getByRole("link", { name: "Upload to this course" }).click();
+  await page.getByRole("link", { name: "Tải tài liệu lên" }).click();
   await page.locator("#material-upload").setInputFiles({
     name: "SQL.txt", mimeType: "text/plain", buffer: Buffer.from("Tables and joins"),
   });
   await expect(page).toHaveURL(/\/dashboard\/courses\?course=sql$/);
-  await expect(page.getByRole("link", { name: "Ask about this file" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Hỏi đáp AI" })).toHaveAttribute(
     "href", "/dashboard/chat?document=sql-file&course=sql",
   );
-  await page.getByRole("link", { name: "Create quiz" }).click();
-  const quiz = page.getByRole("dialog", { name: "Create a quiz" });
-  await expect(quiz.getByLabel("Source document")).toHaveValue("sql-file");
+  await page.getByRole("link", { name: "Tạo quiz" }).click();
+  const quiz = page.getByRole("dialog", { name: "Tạo quiz" });
+  await expect(quiz.getByLabel("Tài liệu nguồn")).toHaveValue("sql-file");
   await expect(quiz.getByRole("option", { name: "Biology.txt" })).toHaveCount(0);
 });
 
-test("a guest can read a source and submit a sample quiz without signing in", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "Thử với bài giảng mẫu" }).click();
+test("the sample quiz still works from its direct link", async ({ page }) => {
+  for (const [path, heading] of [
+    ["/", "Ôn thi từ tài liệu của bạn"],
+    ["/login", "Đăng nhập"],
+    ["/register", "Tạo tài khoản"],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(page.locator('a[href="/demo"]')).toHaveCount(0);
+  }
+
+  await page.goto("/demo");
   await page.getByText("Xem trích dẫn trang 2").click();
   await expect(page.getByRole("link", { name: "Mở trang 2 trong PDF" })).toHaveAttribute("href", /#page=2$/);
   await expect(page.getByText("Trang 1 hướng dẫn", { exact: false })).toHaveCount(0);
@@ -88,13 +97,53 @@ test("a plan opens the exact source and launches three-question practice", async
     }
   });
   await page.goto("/dashboard/plan?course=course1");
-  await page.getByRole("button", { name: "Read source" }).click();
+  await page.getByRole("button", { name: "Đọc nguồn" }).click();
   await expect(page.getByText("JOIN combines rows according to a condition.")).toBeVisible();
-  await page.getByRole("link", { name: "Practice this section" }).click();
+  await page.getByRole("link", { name: "Luyện phần này" }).click();
   const generation = page.waitForRequest((request) => request.url().endsWith("/quizzes/generate"));
-  await page.getByRole("button", { name: "Create 3 practice questions" }).click();
+  await page.getByRole("button", { name: "Tạo 3 câu luyện tập" }).click();
   expect((await generation).postDataJSON()).toEqual({
     document_id: material.id, num_questions: 3, focus: { page_number: 2, chunk_index: null },
   });
-  await expect(page.getByRole("heading", { name: "First question?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(First|Second|Third) question\?$/ })).toBeVisible();
+});
+
+test("old links still open the selected source in the correct course on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-11-29T10:00:00Z"));
+  const otherCourse = { id: "biology", name: "Sinh học", exam_date: null, daily_minutes: 15 };
+  const course = { id: "sql", name: "Cơ sở dữ liệu", exam_date: "2026-12-05", daily_minutes: 20 };
+  const material = { id: "sql-pdf", title: "SQL.pdf", status: "ready", course_id: course.id };
+  const firstPage = { document_id: material.id, document_title: material.title, page_number: 1, chunk_index: null, history: [] };
+  const target = { ...firstPage, page_number: 2, history: [{ completed_at: "2026-11-28T12:00:00Z", correct: 1, total: 3 }] };
+  await mockApi(page, (url) => {
+    switch (url.pathname) {
+      case "/api/v1/auth/me":
+        return authMeResponse();
+      case "/api/v1/courses/":
+        return { status: 200, body: { courses: [otherCourse, course], materials: [material] } };
+      case "/api/v1/courses/sql/plan":
+        return { status: 200, body: { topics: [firstPage, target], days: [{
+          date: "2026-11-29", tasks: [firstPage, target].map((topic) => ({ topic, minutes: 10 })),
+        }] } };
+      case "/api/v1/materials/sql-pdf/source":
+        expect(url.searchParams.get("page_number")).toBe("2");
+        return { status: 200, body: ["LEFT JOIN giữ tất cả hàng từ bảng bên trái."] };
+      default:
+        return notFoundResponse();
+    }
+  });
+
+  await page.goto("/dashboard/courses?course=sql&tab=plan&focus=sql-pdf%3A2%3A");
+  const tabs = page.getByRole("navigation", { name: "Chi tiết môn học" });
+  await expect(tabs.getByRole("link", { name: "Bộ đề" })).toHaveAttribute("href", "/dashboard/quiz?course=sql");
+  const section = page.getByRole("article", { name: "SQL.pdf · Trang 2" });
+  await section.getByRole("button", { name: "Đọc nguồn" }).click();
+  await expect(section.getByText("LEFT JOIN giữ tất cả hàng từ bảng bên trái.")).toBeVisible();
+  await expect(section.getByRole("link", { name: "Luyện phần này" })).toHaveAttribute(
+    "href", "/dashboard/quiz?document=sql-pdf&page=2&course=sql",
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await tabs.getByRole("link", { name: "Tiến độ" }).click();
+  await expect(page.getByText("1/3 câu đúng")).toBeVisible();
 });

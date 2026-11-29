@@ -103,35 +103,46 @@ async def get_analytics_summary(
     latest_attempts: list[QuizAttempt] = []
     for quiz in quizzes:
         quiz_questions = questions_by_quiz[quiz.id]
-        document_quiz_counts[quiz.document_id] += 1
+        by_document: dict[UUID, list[QuizQuestion]] = defaultdict(list)
+        for question in quiz_questions:
+            source_id = (
+                question.source_document_id if question.source_document_title else quiz.document_id
+            )
+            if source_id is not None:
+                by_document[source_id].append(question)
+        for source_id in by_document or {quiz.document_id: []}:
+            document_quiz_counts[source_id] += 1
         quiz_attempts = attempts_by_quiz[quiz.id]
         if quiz_attempts:
             latest_attempts.append(quiz_attempts[0])
         for attempt in quiz_attempts:
             score_percentages.append(attempt.score / quiz.total_questions * 100)
-            document_score_percentages[quiz.document_id].append(
-                attempt.score / quiz.total_questions * 100
-            )
-            document_attempt_count[quiz.document_id] += 1
             total_questions_answered += quiz.total_questions
-            document_question_count[quiz.document_id] += quiz.total_questions
             selected = selected_answers(attempt.answers)
             correct_count = sum(
                 selected.get(str(question.id)) == question.correct_answer
                 for question in quiz_questions
             )
             total_correct += correct_count
-            document_correct[quiz.document_id] += correct_count
+            for source_id, items in by_document.items():
+                correct = sum(selected.get(str(item.id)) == item.correct_answer for item in items)
+                document_correct[source_id] += correct
+                document_question_count[source_id] += len(items)
+                document_score_percentages[source_id].append(correct / len(items) * 100)
+                document_attempt_count[source_id] += 1
 
     document_by_id = {document.id: document for document in documents}
     weak_groups: dict[tuple[UUID, str, str | int | None], dict[str, Any]] = {}
     for attempt in latest_attempts:
         quiz = quiz_by_id[attempt.quiz_id]
-        document = document_by_id.get(quiz.document_id)
-        if document is None:
-            continue
         selected = selected_answers(attempt.answers)
         for question in questions_by_quiz[quiz.id]:
+            source_id = (
+                question.source_document_id if question.source_document_title else quiz.document_id
+            )
+            document = document_by_id.get(source_id) if source_id is not None else None
+            if document is None:
+                continue
             key_value: str | int | None
             if question.source_page_number is not None:
                 group_type = "page"

@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
 import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
-import { planHref, type PracticeTarget } from "@/lib/study";
+import { SourcePreview } from "@/components/study-plan-workspace";
+import { loadQuizLibrary, missedQuestions, quizApiUrl, quizLibraryHref, type QuizSummary } from "@/lib/quiz-library";
+import { buttonClass, courseHref, inputClass, secondaryButton, sourceLabel, studyRequest, type CourseList, type PracticeTarget } from "@/lib/study";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -31,24 +33,14 @@ interface QuizDetail {
   questions: QuizQuestion[];
 }
 
-interface QuizSummary {
-  id: string;
-  title: string;
-  total_questions: number;
-  created_at: string;
-  latest_score: number | null;
-}
-
-interface QuestionResult extends QuizQuestion {
+interface QuestionResult extends Omit<QuizQuestion, "id"> {
   question_id: string;
-  position: number;
-  question_text: string;
-  options: string[];
   selected_index: number | null;
   correct_answer: number;
   is_correct: boolean;
   explanation: string;
   source_document_title: string;
+  source_document_id?: string | null;
   source_chunk_index: number | null;
   source_page_number: number | null;
 }
@@ -59,7 +51,46 @@ interface QuizAttempt {
   results: QuestionResult[];
 }
 
+interface DraftQuestion {
+  question_text: string;
+  options: string[];
+  correct_answer: number | null;
+  source_page_number: number | null;
+}
+
 type QuizView = "library" | "play" | "result";
+type QuizOpenMode = "play" | "review" | "result";
+
+function shuffleQuestions(questions: QuizQuestion[]) {
+  const shuffled = [...questions];
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
+  }
+  return shuffled;
+}
+
+function reviewQuiz(quiz: QuizDetail, attempt: QuizAttempt): QuizDetail {
+  const missed = new Set(attempt.results.filter((item) => !item.is_correct).map((item) => item.question_id));
+  const questions = quiz.questions.filter(({ id }) => missed.has(id));
+  return { ...quiz, questions, total_questions: questions.length };
+}
+
+function groupQuizLibrary(quizzes: QuizSummary[]) {
+  const courses = new Map<string, { name: string; groups: Map<string, { name: string; quizzes: QuizSummary[] }> }>();
+  for (const quiz of quizzes) {
+    const courseId = quiz.course_id ?? "";
+    const course = courses.get(courseId) ?? { name: quiz.course_name ?? "Quiz khác", groups: new Map() };
+    const groupId = quiz.kind === "exam_multi" ? "exams" : quiz.document_id ?? quiz.id;
+    const group = course.groups.get(groupId) ?? {
+      name: quiz.kind === "exam_multi" ? "Đề thi thử nhiều PDF" : quiz.document_title ?? "Bài luyện", quizzes: [],
+    };
+    group.quizzes.push(quiz);
+    course.groups.set(groupId, group);
+    courses.set(courseId, course);
+  }
+  return Array.from(courses.entries());
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -98,17 +129,6 @@ function isQuizDetail(value: unknown): value is QuizDetail {
   );
 }
 
-function isQuizSummary(value: unknown): value is QuizSummary {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.title === "string" &&
-    typeof value.total_questions === "number" &&
-    typeof value.created_at === "string" &&
-    (typeof value.latest_score === "number" || value.latest_score === null)
-  );
-}
-
 function isQuestionResult(value: unknown): value is QuestionResult {
   return (
     isRecord(value) &&
@@ -123,6 +143,7 @@ function isQuestionResult(value: unknown): value is QuestionResult {
     typeof value.is_correct === "boolean" &&
     typeof value.explanation === "string" &&
     typeof value.source_document_title === "string" &&
+    (value.source_document_id == null || typeof value.source_document_id === "string") &&
     (typeof value.source_chunk_index === "number" || value.source_chunk_index === null) &&
     (typeof value.source_page_number === "number" || value.source_page_number === null)
   );
@@ -148,34 +169,44 @@ async function readPayload(response: Response): Promise<unknown> {
 
 function getApiError(value: unknown, statusCode?: number): string {
   if (statusCode === 429) {
-    return "Gemini is receiving too many requests. Please wait a moment and try again.";
+    return "Gemini đang nhận quá nhiều yêu cầu. Hãy chờ một lúc rồi thử lại.";
   }
     if (statusCode === 401) {
-    return "Your session has expired. Please log out and sign in again.";
+    return "Phiên đã hết hạn. Hãy đăng nhập lại.";
   }
   if (statusCode === 503) {
-    return "AI quiz generation is temporarily unavailable. Please try again later.";
+    return "Tính năng tạo quiz tạm thời gián đoạn. Hãy thử lại sau.";
   }
   if (statusCode === 502) {
-    return "The AI could not create a valid quiz this time. Please try again.";
+    return "AI chưa tạo được quiz hợp lệ. Hãy thử lại.";
   }
   if (isRecord(value) && typeof value.detail === "string") {
     return value.detail;
   }
-  return "The request could not be completed. Please try again.";
+  return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
-export function QuizWorkspace({ practice, documentId, courseId }: {
+export function QuizWorkspace({ practice, documentId, courseId, initialQuiz }: {
   practice?: PracticeTarget;
   documentId?: string;
   courseId?: string;
+  initialQuiz?: { id: string; mode: Exclude<QuizOpenMode, "play"> };
 }) {
+  const initialQuizId = initialQuiz?.id;
+  const initialMode = initialQuiz?.mode;
   const router = useRouter();
   const { user, isLoading, sessionError } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
-  const [numQuestions, setNumQuestions] = useState<5 | 10>(5);
+  const [uploadedExamId, setUploadedExamId] = useState<string | null>(null);
+  const [numQuestions, setNumQuestions] = useState("10");
+  const [extraSources, setExtraSources] = useState<string[]>([]);
+  const [courseMaterials, setCourseMaterials] = useState<CourseList["materials"]>([]);
+  const [mode, setMode] = useState<"ai" | "import">("ai");
+  const [draft, setDraft] = useState<DraftQuestion[] | null>(null);
+  const [importStats, setImportStats] = useState("");
+  const [original, setOriginal] = useState<{ quiz: QuizDetail; attempt: QuizAttempt } | null>(null);
   const [quiz, setQuiz] = useState<QuizDetail | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [attempt, setAttempt] = useState<QuizAttempt | null>(null);
@@ -184,6 +215,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isOpeningQuiz, setIsOpeningQuiz] = useState(false);
+  const [deletingQuizId, setDeletingQuizId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(Boolean(documentId && !practice));
   const [error, setError] = useState<string | null>(null);
@@ -191,12 +223,20 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
 
   const readyDocuments = useMemo(
     () => documents.filter((document) =>
-      document.status === "ready" && (!documentId || document.id === documentId)
+      document.status === "ready" && (!documentId || document.id === documentId || document.id === uploadedExamId) &&
+      (documentId || !courseId || courseMaterials.some((item) =>
+        item.id === document.id && item.course_id === courseId))
     ),
-    [documents, documentId],
+    [documents, documentId, uploadedExamId, courseId, courseMaterials],
   );
+  const sourceCourse = courseMaterials.find(({ id }) => id === selectedDocumentId)?.course_id;
+  const additionalPdfs = sourceCourse ? documents.filter((doc) =>
+    doc.id !== selectedDocumentId && doc.status === "ready" && /\.pdf$/i.test(doc.title) &&
+    courseMaterials.some((item) => item.id === doc.id && item.course_id === sourceCourse)
+  ) : [];
   const currentQuestion = quiz?.questions[currentIndex];
   const focusDocument = readyDocuments.find(({ id }) => id === practice?.document_id);
+  const visibleQuizzes = quizzes.filter((item) => !courseId || item.course_id === courseId);
 
   useEffect(() => {
     if (!isLoading && !user && !sessionError) {
@@ -213,48 +253,36 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
     setIsLoadingLibrary(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [documentsResponse, quizzesResponse] = await Promise.all([
+      const [documentsResponse, library, courseData] = await Promise.all([
         fetch(`${API_BASE_URL}/api/v1/materials/`, { headers }),
-        fetch(`${API_BASE_URL}/api/v1/quizzes/`, { headers }),
+        loadQuizLibrary(),
+        studyRequest<CourseList>("/").catch(() => null),
       ]);
-      const [documentsPayload, quizzesPayload] = await Promise.all([
-        readPayload(documentsResponse),
-        readPayload(quizzesResponse),
-      ]);
+      const documentsPayload = await readPayload(documentsResponse);
       if (!documentsResponse.ok) {
         throw new Error(getApiError(documentsPayload, documentsResponse.status));
       }
-      if (!quizzesResponse.ok) {
-        throw new Error(getApiError(quizzesPayload, quizzesResponse.status));
-      }
-      if (
-        !Array.isArray(documentsPayload) ||
-        !documentsPayload.every(isDocumentItem) ||
-        !Array.isArray(quizzesPayload) ||
-        !quizzesPayload.every(isQuizSummary)
-      ) {
-        throw new Error("The API returned an unexpected quiz library response.");
+      if (!Array.isArray(documentsPayload) || !documentsPayload.every(isDocumentItem)) {
+        throw new Error("Phản hồi danh sách quiz không hợp lệ.");
       }
       setDocuments(documentsPayload);
-      setQuizzes(quizzesPayload);
+      setCourseMaterials(courseData?.materials ?? []);
+      setQuizzes(library);
       setSelectedDocumentId((current) => {
+        const available = documentsPayload.filter((document) => document.status === "ready" &&
+          (documentId || !courseId || courseData?.materials.some((item) =>
+            item.id === document.id && item.course_id === courseId)));
         if (documentId) {
-          return documentsPayload.some((document) =>
-            document.id === documentId && document.status === "ready"
-          ) ? documentId : "";
+          return available.some((document) => document.id === documentId) ? documentId : "";
         }
-        if (documentsPayload.some((document) => document.id === current && document.status === "ready")) {
-          return current;
-        }
-        return documentsPayload.find((document) => document.status === "ready")?.id ?? "";
+        return available.some((document) => document.id === current) ? current : available[0]?.id ?? "";
       });
-      setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load your quiz library.");
+      setError(loadError instanceof Error ? loadError.message : "Không thể tải danh sách quiz.");
     } finally {
       setIsLoadingLibrary(false);
     }
-  }, [documentId]);
+  }, [courseId, documentId]);
 
   useEffect(() => {
     if (user) {
@@ -262,7 +290,16 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
     }
   }, [loadLibrary, user]);
 
-  async function openQuiz(quizId: string) {
+  const startPlayer = useCallback((next: QuizDetail) => {
+    setQuiz({ ...next, questions: shuffleQuestions(next.questions) });
+    setAnswers({});
+    setAttempt(null);
+    setCurrentIndex(0);
+    setError(null);
+    setView("play");
+  }, []);
+
+  const openQuiz = useCallback(async (quizId: string, openMode: QuizOpenMode = "play", signal?: AbortSignal) => {
     const token = getStoredAccessToken();
     if (!token) {
       router.replace("/login");
@@ -271,25 +308,73 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
     setIsOpeningQuiz(true);
     setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/quizzes/${quizId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const url = `${quizApiUrl}/${encodeURIComponent(quizId)}`;
+      const options = { headers: { Authorization: `Bearer ${token}` }, signal };
+      const [response, latestResponse] = await Promise.all([
+        fetch(url, options),
+        openMode !== "play" ? fetch(`${url}/latest-attempt`, options) : null,
+      ]);
       const payload = await readPayload(response);
       if (!response.ok) {
         throw new Error(getApiError(payload, response.status));
       }
       if (!isQuizDetail(payload)) {
-        throw new Error("The API returned an unexpected quiz.");
+        throw new Error("Phản hồi quiz không hợp lệ.");
       }
-      setQuiz(payload);
-      setAnswers({});
-      setAttempt(null);
-      setCurrentIndex(0);
-      setView("play");
+      if (latestResponse) {
+        const latest = await readPayload(latestResponse);
+        if (!latestResponse.ok) throw new Error(getApiError(latest, latestResponse.status));
+        if (!isQuizAttempt(latest)) throw new Error("Phản hồi kết quả quiz không hợp lệ.");
+        if (signal?.aborted) return;
+        const review = openMode === "review" ? reviewQuiz(payload, latest) : null;
+        if (review?.questions.length) {
+          setOriginal({ quiz: payload, attempt: latest });
+          startPlayer(review);
+        } else {
+          setOriginal(null);
+          setQuiz(payload);
+          setAttempt(latest);
+          setView("result");
+        }
+      } else if (!signal?.aborted) {
+        setOriginal(null);
+        startPlayer(payload);
+      }
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : "Could not open this quiz.");
+      if (!signal?.aborted) setError(openError instanceof Error ? openError.message : "Không thể mở quiz này.");
     } finally {
-      setIsOpeningQuiz(false);
+      if (!signal?.aborted) setIsOpeningQuiz(false);
+    }
+  }, [router, startPlayer]);
+
+  useEffect(() => {
+    if (!user || !initialQuizId || !initialMode) return;
+    const controller = new AbortController();
+    void openQuiz(initialQuizId, initialMode, controller.signal);
+    return () => controller.abort();
+  }, [initialQuizId, initialMode, openQuiz, user]);
+
+  async function removeQuiz(item: QuizSummary) {
+    const token = getStoredAccessToken();
+    if (!token || deletingQuizId || !window.confirm(
+      `Xóa bộ đề "${item.title}" cùng toàn bộ kết quả đã lưu của đề này? Tài liệu nguồn vẫn được giữ.`,
+    )) return;
+
+    setDeletingQuizId(item.id);
+    setError(null);
+    try {
+      const response = await fetch(`${quizApiUrl}/${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok && response.status !== 404) {
+        throw new Error(getApiError(await readPayload(response), response.status));
+      }
+      setQuizzes((items) => items.filter(({ id }) => id !== item.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Không thể xóa bộ đề.");
+    } finally {
+      setDeletingQuizId(null);
     }
   }
 
@@ -301,7 +386,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
     }
     const documentId = target?.document_id ?? selectedDocumentId;
     if (!documentId) {
-      setError("Choose a ready document before creating a quiz.");
+      setError("Chọn tài liệu sẵn sàng để tạo quiz.");
       return;
     }
 
@@ -315,35 +400,126 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          document_id: documentId,
-          num_questions: target ? 3 : numQuestions,
+          ...(target || !/\.pdf$/i.test(readyDocuments.find(({ id }) => id === documentId)?.title ?? "")
+            ? { document_id: documentId } : { document_ids: [documentId, ...extraSources] }),
+          num_questions: target ? 3 : Number(numQuestions),
           ...(target && { focus: { page_number: target.page_number, chunk_index: target.chunk_index } }),
         }),
       });
       const payload = await readPayload(response);
       if (!response.ok) {
+        if (response.status === 502 && isRecord(payload) && typeof payload.detail === "string" &&
+          /wrong number|tất cả tài liệu/.test(payload.detail)) {
+          throw new Error("AI chưa tạo đủ số câu hoặc chưa dùng đủ nguồn. Thử giảm số câu hoặc chọn tài liệu có thêm nội dung.");
+        }
         throw new Error(getApiError(payload, response.status));
       }
       if (!isQuizDetail(payload)) {
-        throw new Error("The API returned an unexpected quiz.");
+        throw new Error("Phản hồi quiz không hợp lệ.");
       }
-      setQuiz(payload);
+      setOriginal(null);
       setFocusedQuizId(target ? payload.id : null);
-      setAnswers({});
-      setAttempt(null);
-      setCurrentIndex(0);
       setIsGeneratorOpen(false);
-      setView("play");
+      startPlayer(payload);
       void loadLibrary();
     } catch (generateError) {
       setError(
         generateError instanceof Error
           ? generateError.message
-          : "Could not generate your quiz. Please try again.",
+          : "Không thể tạo quiz. Hãy thử lại.",
       );
     } finally {
       setIsGenerating(false);
     }
+  }
+
+  async function importQuiz(phase: "preview" | "save", sourceId = selectedDocumentId) {
+    const token = getStoredAccessToken();
+    if (!token || !sourceId) return;
+    setIsGenerating(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/quizzes/import${phase === "preview" ? "/preview" : ""}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ document_id: sourceId, ...(phase === "save" && { questions: draft }) }),
+      });
+      const payload = await readPayload(response);
+      if (!response.ok) throw new Error(getApiError(payload, response.status));
+      if (phase === "preview" && isRecord(payload) && Array.isArray(payload.questions)) {
+        setDraft(payload.questions as DraftQuestion[]);
+        setImportStats(`Nhận diện ${payload.detected} câu · ${payload.skipped} câu thiếu nội dung hoặc lựa chọn.`);
+      } else if (phase === "save" && isQuizDetail(payload)) {
+        setOriginal(null);
+        setFocusedQuizId(null);
+        setIsGeneratorOpen(false);
+        startPlayer(payload);
+        void loadLibrary();
+      } else {
+        throw new Error("Phản hồi nhập đề không hợp lệ.");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Không thể nhập đề.");
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
+  async function uploadExam(file: File) {
+    setError(null);
+    if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > 20 * 1024 * 1024) {
+      setError("Chọn PDF có nội dung, dung lượng tối đa 20 MB.");
+      return;
+    }
+    const token = getStoredAccessToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setIsGenerating(true);
+    setDraft(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const query = courseId ? `?${new URLSearchParams({ course_id: courseId })}` : "";
+      const response = await fetch(`${API_BASE_URL}/api/v1/materials/upload${query}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body,
+      });
+      const payload = await readPayload(response);
+      if (!response.ok) {
+        throw new Error(response.status === 401 ? getApiError(payload, 401) :
+          "Không thể xử lý PDF. Kiểm tra tệp có văn bản và thử lại.");
+      }
+      if (!isDocumentItem(payload) || payload.status !== "ready") {
+        throw new Error("PDF chưa sẵn sàng để nhập đề.");
+      }
+      setDocuments((items) => [...items.filter(({ id }) => id !== payload.id), payload]);
+      setCourseMaterials((items) => [...items.filter(({ id }) => id !== payload.id), {
+        id: payload.id, title: payload.title, status: payload.status, course_id: courseId ?? null,
+      }]);
+      setUploadedExamId(payload.id);
+      setSelectedDocumentId(payload.id);
+      setExtraSources([]);
+      await importQuiz("preview", payload.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Không thể tải PDF lên.");
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
+  function updateDraft(index: number, change: Partial<DraftQuestion>) {
+    setDraft((current) => current?.map((item, pos) => pos === index ? { ...item, ...change } : item) ?? null);
+  }
+
+  function retryIncorrect() {
+    if (!quiz || !attempt) return;
+    const review = reviewQuiz(quiz, attempt);
+    if (!review.questions.length) return;
+    if (!original) setOriginal({ quiz, attempt });
+    startPlayer(review);
   }
 
   async function submitQuiz() {
@@ -352,6 +528,18 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
       if (!token) {
         router.replace("/login");
       }
+      return;
+    }
+    if (original) {
+      const originalResults = new Map(original.attempt.results.map((item) => [item.question_id, item]));
+      const results = quiz.questions.flatMap(({ id }) => {
+        const item = originalResults.get(id);
+        if (!item) return [];
+        const selected_index = answers[id] ?? null;
+        return [{ ...item, selected_index, is_correct: selected_index === item.correct_answer }];
+      });
+      setAttempt({ results, total: results.length, score: results.filter((item) => item.is_correct).length });
+      setView("result");
       return;
     }
     setIsSubmitting(true);
@@ -375,42 +563,34 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
         throw new Error(getApiError(payload, response.status));
       }
       if (!isQuizAttempt(payload)) {
-        throw new Error("The API returned an unexpected quiz result.");
+        throw new Error("Phản hồi kết quả quiz không hợp lệ.");
       }
-      setAttempt(payload);
+      const positions = new Map(quiz.questions.map(({ id }, index) => [id, index]));
+      const results = [...payload.results].sort((left, right) =>
+        (positions.get(left.question_id) ?? 0) - (positions.get(right.question_id) ?? 0),
+      );
+      setAttempt({ ...payload, results });
       setView("result");
       void loadLibrary();
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Could not submit this quiz.");
+      setError(submitError instanceof Error ? submitError.message : "Không thể nộp quiz. Hãy thử lại.");
     } finally {
       setIsSubmitting(false);
     }
   }
 
   function retryQuiz() {
-    if (!quiz) {
-      return;
-    }
-    setAnswers({});
-    setAttempt(null);
-    setCurrentIndex(0);
-    setError(null);
-    setView("play");
-  }
-
-  function startNewQuiz() {
-    setView("library");
-    setQuiz(null);
-    setAttempt(null);
-    setError(null);
-    setIsGeneratorOpen(true);
+    const fullQuiz = original?.quiz ?? quiz;
+    if (!fullQuiz) return;
+    setOriginal(null);
+    startPlayer(fullQuiz);
   }
 
   if (!user) {
     return (
       <main className="grid min-h-screen place-items-center bg-slate-50 px-5">
         <p className="text-sm font-medium text-slate-500" role={sessionError ? "alert" : "status"}>
-          {sessionError ?? "Loading your workspace…"}
+          {sessionError ?? "Đang mở khu vực học tập…"}
         </p>
       </main>
     );
@@ -420,154 +600,172 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
     <AppShell>
       {courseId && (
         <Link href={`/dashboard/courses?course=${encodeURIComponent(courseId)}`}
-          className="mb-4 inline-block text-sm font-semibold text-brand">Back to course</Link>
+          className="mb-4 inline-block text-sm font-semibold text-brand">Về môn học</Link>
       )}
       <section className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-sm font-semibold tracking-wide text-brand">PRACTICE WITH YOUR MATERIALS</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            AI Quiz Player
+            Quiz
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500 sm:text-base">
-            Turn your notes into focused practice and review explanations grounded in your sources.
+            Chọn bộ đề đã lưu để làm bài hoặc ôn lại các câu sai.
           </p>
         </div>
-        {view === "library" && (
-          <button
+        {view === "library" && !practice && (
+          <div className="flex flex-wrap gap-2"><button
             type="button"
             onClick={() => {
               setError(null);
+              setMode("ai");
               setIsGeneratorOpen(true);
             }}
             disabled={readyDocuments.length === 0 || isLoadingLibrary}
-            className="inline-flex w-fit items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex w-fit items-center gap-2 rounded-md bg-brand px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true">✦</span>
-            Tạo Quiz bằng AI
+            AI tạo đề
           </button>
+          <button type="button" className={secondaryButton} disabled={isLoadingLibrary} onClick={() => {
+            setMode("import"); setDraft(null); setError(null); setIsGeneratorOpen(true);
+          }}>Nhập đề có sẵn</button></div>
         )}
       </section>
 
       {error && (
-        <p role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <p role="alert" className="mb-5 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {error}
         </p>
       )}
 
+      {view === "library" && practice && isLoadingLibrary && <p role="status">Đang tải phần cần luyện…</p>}
+
       {view === "library" && practice && !isLoadingLibrary && (
-        <section className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
-          <h2 className="text-lg font-semibold text-ink">Practice this section</h2>
+        <section className="mb-6 rounded-lg border border-indigo-200 bg-indigo-50 p-5">
+          <h2 className="text-lg font-semibold text-ink">Luyện phần này</h2>
           {focusDocument ? (
             <>
               <p className="mt-1 text-sm text-slate-700">
                 {focusDocument.title} · {practice.page_number != null
-                  ? `Page ${practice.page_number}` : `Passage ${(practice.chunk_index ?? 0) + 1}`}
+                  ? `Trang ${practice.page_number}` : `Đoạn ${(practice.chunk_index ?? 0) + 1}`}
               </p>
               <button type="button" onClick={() => void generateQuiz(practice)} disabled={isGenerating}
-                className="mt-3 rounded-xl bg-brand px-4 py-2 font-semibold text-white disabled:opacity-50">
-                {isGenerating ? "Generating practice…" : "Create 3 practice questions"}
+                className="mt-3 rounded-md bg-brand px-4 py-2 font-semibold text-white disabled:opacity-50">
+                {isGenerating ? "Đang tạo bài luyện…" : "Tạo 3 câu luyện tập"}
               </button>
             </>
-          ) : <p className="mt-2 text-slate-600">This source is no longer available for practice.</p>}
+          ) : <p className="mt-2 text-slate-600">Nguồn này hiện không thể dùng để luyện tập.</p>}
         </section>
       )}
 
-      {view === "library" && (
+      {view === "library" && !practice && (
         <section>
           <div className="mb-4 flex items-end justify-between gap-4">
             <div>
-              <h2 className="text-lg font-semibold text-ink">Your quizzes</h2>
-              <p className="mt-1 text-sm text-slate-500">Continue a quiz or review your latest scores.</p>
+              <h2 className="text-lg font-semibold text-ink">Kho đề</h2>
+              <p className="mt-1 text-sm text-slate-500">Mỗi lượt làm bài sẽ xáo thứ tự câu hỏi.</p>
             </div>
             <button
               type="button"
-              onClick={() => void loadLibrary()}
-              disabled={isLoadingLibrary}
+              onClick={() => { setError(null); void loadLibrary(); }}
+              disabled={isLoadingLibrary || deletingQuizId !== null}
               className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 disabled:opacity-50"
             >
-              Refresh
+              Làm mới
             </button>
           </div>
           {isLoadingLibrary ? (
-            <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">
-              Loading your quiz library…
+            <div className="rounded-lg border border-line bg-white px-6 py-12 text-center text-sm text-slate-500">
+              Đang tải danh sách quiz…
             </div>
-          ) : quizzes.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-sm">
-              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-2xl text-brand">
+          ) : visibleQuizzes.length === 0 ? (
+            <div className="rounded-lg border border-line bg-white px-6 py-14 text-center shadow-sm">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-lg bg-indigo-50 text-2xl text-brand">
                 ✦
               </span>
-              <h2 className="mt-5 font-semibold text-ink">No quizzes yet</h2>
+              <h2 className="mt-5 font-semibold text-ink">Chưa có bộ đề</h2>
               <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-                Create a quiz from one of your ready documents to start practicing.
+                Chọn tài liệu sẵn sàng để tạo quiz và làm bài.
               </p>
-              {readyDocuments.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setIsGeneratorOpen(true)}
-                  className="mt-5 rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
-                >
-                  Tạo Quiz bằng AI
-                </button>
-              )}
             </div>
           ) : (
-            <ul className="grid gap-4 sm:grid-cols-2">
-              {quizzes.map((item) => (
+            <div className="space-y-5">
+              {groupQuizLibrary(visibleQuizzes).map(([id, course]) => (
+                <section key={id} className="space-y-3">
+                  <h3 className="font-bold">{course.name}</h3>
+                  {Array.from(course.groups.entries(), ([groupId, group]) => (
+                    <details key={groupId} open={group.quizzes.length === 1} className="rounded-lg border border-line bg-white p-4">
+                      <summary className="cursor-pointer break-words font-semibold text-brand">{group.name} · {group.quizzes.length} bài</summary>
+                      <ul className="mt-3 divide-y divide-line">
+              {group.quizzes.map((item) => (
                 <li key={item.id}>
-                  <article className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-indigo-200 hover:shadow-md">
+                  <article className="flex flex-col px-2 py-3">
                     <div className="flex items-start justify-between gap-3">
-                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo-50 text-lg text-brand">
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-indigo-50 text-lg text-brand">
                         ✳
                       </span>
                       {item.latest_score !== null && (
                         <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
-                          Latest: {item.latest_score}/{item.total_questions}
+                          Gần nhất · {item.latest_score}/{item.total_questions}
                         </span>
                       )}
                     </div>
                     <h3 className="mt-4 line-clamp-2 font-semibold text-ink">{item.title}</h3>
                     <p className="mt-1 text-sm text-slate-500">
-                      {item.total_questions} questions ·{" "}
-                      {new Date(item.created_at).toLocaleDateString(undefined, {
+                      {item.total_questions} câu hỏi ·{" "}
+                      {new Date(item.created_at).toLocaleDateString("vi-VN", {
                         year: "numeric",
                         month: "short",
                         day: "numeric",
                       })}
                     </p>
+                    <div className="mt-5 flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => void openQuiz(item.id)}
-                      disabled={isOpeningQuiz}
-                      className="mt-5 inline-flex w-fit items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:opacity-50"
+                      disabled={isOpeningQuiz || deletingQuizId !== null}
+                      className="inline-flex w-fit items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:opacity-50"
                     >
-                      {isOpeningQuiz ? "Opening…" : "Start quiz"}
+                      {isOpeningQuiz ? "Đang mở…" : item.latest_score === null ? "Làm bài" : "Làm lại bộ đề"}
                       <span aria-hidden="true">→</span>
                     </button>
+                    {missedQuestions(item) > 0 && <button type="button" className={secondaryButton}
+                      disabled={isOpeningQuiz || deletingQuizId !== null} onClick={() => void openQuiz(item.id, "review")}>
+                      Ôn {missedQuestions(item)} câu sai
+                    </button>}
+                    <button type="button" className="rounded-md px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      disabled={isOpeningQuiz || deletingQuizId !== null} onClick={() => void removeQuiz(item)}>
+                      {deletingQuizId === item.id ? "Đang xóa…" : "Xóa bộ đề"}
+                    </button>
+                    </div>
                   </article>
                 </li>
               ))}
-            </ul>
+                      </ul>
+                    </details>
+                  ))}
+                </section>
+              ))}
+            </div>
           )}
         </section>
       )}
 
       {view === "play" && quiz && currentQuestion && (
-        <section className="mx-auto max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <section className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-line bg-white shadow-sm">
           <header className="border-b border-slate-100 px-5 py-5 sm:px-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-brand">Quiz in progress</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-brand">{original ? "Ôn lại câu sai" : "Đang làm bài"}</p>
                 <h2 className="mt-1 text-lg font-semibold text-ink">{quiz.title}</h2>
               </div>
               <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                {currentIndex + 1} of {quiz.total_questions}
+                {currentIndex + 1}/{quiz.total_questions}
               </span>
             </div>
             <div
               className="mt-5 h-2 overflow-hidden rounded-full bg-indigo-100"
               role="progressbar"
-              aria-label="Quiz progress"
+              aria-label="Tiến độ làm quiz"
               aria-valuemin={0}
               aria-valuemax={quiz.total_questions}
               aria-valuenow={currentIndex + 1}
@@ -577,13 +775,13 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
                 style={{ width: `${((currentIndex + 1) / quiz.total_questions) * 100}%` }}
               />
             </div>
-            <div className="mt-4 flex flex-wrap gap-2" aria-label="Question stepper">
+            <div className="mt-4 flex flex-wrap gap-2" aria-label="Chọn câu hỏi">
               {quiz.questions.map((question, index) => (
                 <button
                   key={question.id}
                   type="button"
                   onClick={() => setCurrentIndex(index)}
-                  aria-label={`Go to question ${index + 1}`}
+                  aria-label={`Đến câu ${index + 1}`}
                   aria-current={index === currentIndex ? "step" : undefined}
                   className={`grid h-8 w-8 place-items-center rounded-full text-xs font-semibold transition focus:outline-none focus:ring-4 focus:ring-indigo-100 ${
                     index === currentIndex
@@ -601,22 +799,22 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
 
           <div className="px-5 py-7 sm:px-8 sm:py-9">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Question {currentIndex + 1}
+              Câu {currentIndex + 1}
             </p>
             <h3 className="mt-3 text-xl font-semibold leading-8 text-ink sm:text-2xl">
               {currentQuestion.question_text}
             </h3>
             <fieldset className="mt-7 space-y-3">
-              <legend className="sr-only">Choose one answer</legend>
+              <legend className="sr-only">Chọn một đáp án</legend>
               {currentQuestion.options.map((option, index) => {
                 const isSelected = answers[currentQuestion.id] === index;
                 return (
                   <label
                     key={`${currentQuestion.id}-${index}`}
-                    className={`flex cursor-pointer items-start gap-4 rounded-xl border p-4 transition focus-within:ring-4 focus-within:ring-indigo-100 ${
+                    className={`flex cursor-pointer items-start gap-4 rounded-md border p-4 transition focus-within:ring-4 focus-within:ring-indigo-100 ${
                       isSelected
                         ? "border-indigo-300 bg-indigo-50 shadow-sm"
-                        : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-slate-50"
+                        : "border-line bg-white hover:border-indigo-200 hover:bg-slate-50"
                     }`}
                   >
                     <input
@@ -637,7 +835,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
                     >
                       {"ABCD"[index]}
                     </span>
-                    <span className="pt-1 text-sm leading-6 text-slate-700">{option}</span>
+                    <span className="min-w-0 break-words pt-1 text-sm leading-6 text-slate-700">{option}</span>
                   </label>
                 );
               })}
@@ -651,24 +849,24 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
               disabled={currentIndex === 0 || isSubmitting}
               className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
-              ← Previous
+              ← Câu trước
             </button>
             {currentIndex < quiz.total_questions - 1 ? (
               <button
                 type="button"
                 onClick={() => setCurrentIndex((index) => Math.min(quiz.total_questions - 1, index + 1))}
-                className="rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                className="rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               >
-                Next →
+                Câu tiếp →
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => void submitQuiz()}
                 disabled={isSubmitting}
-                className="rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:opacity-50"
+                className="rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:opacity-50"
               >
-                {isSubmitting ? "Submitting…" : "Submit quiz"}
+                {isSubmitting ? "Đang nộp…" : "Nộp bài"}
               </button>
             )}
           </footer>
@@ -677,38 +875,46 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
 
       {view === "result" && quiz && attempt && (
         <section className="mx-auto max-w-3xl">
-          <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 to-white p-6 text-center shadow-sm sm:p-9">
-            <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white text-2xl text-brand shadow-sm">
+          <div className="rounded-lg border border-indigo-100 border-t-4 border-t-accent bg-white p-6 text-center shadow-sm sm:p-9">
+            <span className="mx-auto grid h-14 w-14 place-items-center rounded-lg bg-white text-2xl text-brand shadow-sm">
               {attempt.score === attempt.total ? "✦" : "✓"}
             </span>
-            <p className="mt-4 text-sm font-semibold uppercase tracking-wide text-brand">Quiz complete</p>
+            <p className="mt-4 text-sm font-semibold uppercase tracking-wide text-brand">Kết quả</p>
             <h2 className="mt-2 text-3xl font-bold tracking-tight text-ink">
               {attempt.score} <span className="text-slate-400">/ {attempt.total}</span>
             </h2>
-            <p className="mt-2 text-sm text-slate-500">
+            <p className="mt-2 text-sm text-slate-500">{original && "Lượt ôn câu sai · Kết quả gốc đã được giữ. "}
               {attempt.score === attempt.total
-                ? "Perfect score. Excellent work!"
-                : "Review the explanations below to strengthen your understanding."}
+                ? "Bạn đã trả lời đúng tất cả các câu."
+                : "Xem các câu cần ôn lại, lời giải và nguồn bên dưới."}
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {attempt.results.some((item) => !item.is_correct) && (
+                <button type="button" className={buttonClass} onClick={retryIncorrect}>{original
+                  ? `Ôn tiếp ${attempt.total - attempt.score} câu`
+                  : "Làm lại câu sai"}</button>
+              )}
+              {original && <button type="button" className={secondaryButton} onClick={() => {
+                setQuiz(original.quiz); setAttempt(original.attempt); setOriginal(null);
+              }}>Về kết quả gốc</button>}
               <button
                 type="button"
                 onClick={retryQuiz}
-                className="rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                className="rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               >
-                Retry quiz
+                Làm lại bộ đề
               </button>
-              <button
-                type="button"
-                onClick={startNewQuiz}
-                className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-indigo-100"
-              >
-                Create a new quiz
-              </button>
+              <Link href={quizLibraryHref(courseId)} className={secondaryButton} onClick={() => {
+                setView("library");
+                setOriginal(null);
+              }}>Về kho đề</Link>
+              {initialMode === "result" && (
+                <Link href="/dashboard/analytics" className={secondaryButton}>Về tiến độ</Link>
+              )}
               {practice?.course_id && focusedQuizId === quiz.id && (
-                <Link href={planHref(practice.course_id)}
-                  className="rounded-xl border border-indigo-200 px-5 py-2.5 text-sm font-semibold text-brand">
-                  Back to study plan
+                <Link href={courseHref(practice.course_id, "plan", practice)}
+                  className="rounded-md border border-indigo-200 px-5 py-2.5 text-sm font-semibold text-brand">
+                  Về kế hoạch ôn
                 </Link>
               )}
             </div>
@@ -718,7 +924,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
             {attempt.results.map((result, index) => (
               <article
                 key={result.question_id}
-                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+                className="rounded-lg border border-line bg-white p-5 shadow-sm sm:p-6"
               >
                 <div className="flex items-start gap-3">
                   <span
@@ -732,7 +938,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Question {index + 1} · {result.is_correct ? "Correct" : "Review"}
+                      Câu {index + 1} · {result.is_correct ? "Đúng" : "Cần xem lại"}
                     </p>
                     <h3 className="mt-1 font-semibold leading-6 text-ink">{result.question_text}</h3>
                   </div>
@@ -754,33 +960,43 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
                       >
                         <span className="mr-2 font-semibold">{"ABCD"[optionIndex]}.</span>
                         {option}
-                        {isCorrect && <span className="ml-2 text-xs font-semibold">Correct answer</span>}
+                        {isCorrect && <span className="ml-2 text-xs font-semibold">Đáp án đúng</span>}
                         {isSelected && !isCorrect && (
-                          <span className="ml-2 text-xs font-semibold">Your answer</span>
+                          <span className="ml-2 text-xs font-semibold">Bạn đã chọn</span>
                         )}
                         {isSelected && isCorrect && (
-                          <span className="ml-2 text-xs font-semibold">Your answer</span>
+                          <span className="ml-2 text-xs font-semibold">Bạn đã chọn</span>
                         )}
                       </p>
                     );
                   })}
                 </div>
-                <div className="mt-4 rounded-xl bg-indigo-50/70 p-4">
+                <div className="mt-4 rounded-md bg-indigo-50/70 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-                    Explanation
+                    Lời giải
                   </p>
                   <p className="mt-1 text-sm leading-6 text-slate-700">{result.explanation}</p>
                 </div>
-                <p className="mt-3 text-xs text-slate-500">
-                  Source: <span className="font-medium text-slate-700">{result.source_document_title}</span>
-                  {result.source_page_number !== null && ` · Page ${result.source_page_number}`}
-                  {result.source_page_number === null &&
-                    result.source_chunk_index !== null &&
-                    ` · Passage ${result.source_chunk_index + 1}`}
-                  {result.selected_index === null && (
-                    <span className="ml-2 font-medium text-rose-600">Not answered</span>
-                  )}
-                </p>
+                {result.source_document_id && (result.source_page_number !== null || result.source_chunk_index !== null) ? (
+                  <SourcePreview topic={{
+                    document_id: result.source_document_id,
+                    page_number: result.source_page_number,
+                    chunk_index: result.source_chunk_index,
+                  }} title={result.source_document_title} label={`Xem nguồn · ${sourceLabel({
+                    page_number: result.source_page_number,
+                    chunk_index: result.source_chunk_index,
+                  })}`} />
+                ) : (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Nguồn · {result.source_document_title}
+                    {result.source_page_number !== null && ` · Trang ${result.source_page_number}`}
+                    {result.source_page_number === null && result.source_chunk_index !== null &&
+                      ` · Đoạn ${result.source_chunk_index + 1}`}
+                  </p>
+                )}
+                {result.selected_index === null && (
+                  <p className="mt-2 text-xs font-medium text-rose-600">Chưa trả lời</p>
+                )}
               </article>
             ))}
           </div>
@@ -800,46 +1016,71 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
             role="dialog"
             aria-modal="true"
             aria-labelledby="quiz-generator-title"
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl sm:p-8"
+            className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-6 shadow-2xl sm:p-8"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-brand">AI study tools</p>
                 <h2 id="quiz-generator-title" className="mt-1 text-xl font-bold text-ink">
-                  Create a quiz
+                  {mode === "import" ? "Nhập đề có sẵn" : "Tạo quiz"}
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">
-                  Choose a ready document and let NoteWise build a source-grounded quiz.
+                  {mode === "import" ? "Xem trước và duyệt đáp án của đề trong PDF." : "Chọn tài liệu sẵn sàng và số câu hỏi cần luyện."}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsGeneratorOpen(false)}
                 disabled={isGenerating}
-                aria-label="Close quiz generator"
+                aria-label="Đóng trình tạo quiz"
                 className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 hover:bg-slate-100 disabled:opacity-50"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={(event) => { event.preventDefault(); void generateQuiz(); }} className="mt-6 space-y-5">
+            <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Cách tạo đề">
+              {(["ai", "import"] as const).map((choice) => (
+                <button key={choice} type="button" disabled={isGenerating} aria-pressed={mode === choice}
+                  className={mode === choice ? buttonClass : secondaryButton}
+                  onClick={() => { setMode(choice); setDraft(null); setError(null); }}>
+                  {choice === "ai" ? "AI tạo đề" : "Nhập đề có sẵn"}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (mode === "ai") void generateQuiz();
+              else void importQuiz(draft === null ? "preview" : "save");
+            }} className="mt-6 space-y-5">
+              {error && <p className="text-sm text-rose-800" role="alert">{error}</p>}
+              {mode === "import" && (
+                <label className="grid gap-2 text-sm font-semibold text-ink">
+                  Tải PDF từ máy
+                  <input type="file" accept=".pdf,application/pdf" disabled={isGenerating}
+                    className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-4 file:py-2 file:font-semibold file:text-brand"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) void uploadExam(file);
+                    }} />
+                </label>
+              )}
               <div>
                 <label htmlFor="quiz-document" className="mb-2 block text-sm font-semibold text-ink">
-                  Source document
+                  Tài liệu nguồn
                 </label>
                 <select
                   id="quiz-document"
                   value={selectedDocumentId}
-                  onChange={(event) => setSelectedDocumentId(event.target.value)}
+                  onChange={(event) => { setSelectedDocumentId(event.target.value); setExtraSources([]); setDraft(null); setError(null); }}
                   disabled={isGenerating || readyDocuments.length === 0}
                   required
-                  className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-indigo-300 focus:ring-4 focus:ring-indigo-50 disabled:bg-slate-50"
+                  className="w-full rounded-md border border-line bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-indigo-300 focus:ring-4 focus:ring-indigo-50 disabled:bg-slate-50"
                 >
                   {readyDocuments.length === 0 ? (
-                    <option value="">No ready documents available</option>
+                    <option value="">Không có tài liệu sẵn sàng</option>
                   ) : (
-                    readyDocuments.map((document) => (
+                    readyDocuments.filter((document) => mode === "ai" || /\.pdf$/i.test(document.title)).map((document) => (
                       <option key={document.id} value={document.id}>
                         {document.title}
                       </option>
@@ -848,56 +1089,97 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
                 </select>
                 {readyDocuments.length === 0 && (
                   <p className="mt-2 text-xs text-slate-500">
-                    Upload a document in Material Hub and wait for processing to finish.
+                    Tải tài liệu và đợi xử lý xong để tạo quiz.
                   </p>
                 )}
               </div>
 
-              <fieldset>
-                <legend className="mb-2 text-sm font-semibold text-ink">Number of questions</legend>
-                <div className="grid grid-cols-2 gap-3">
-                  {([5, 10] as const).map((count) => (
+              {mode === "ai" ? <fieldset>
+                <legend className="mb-2 text-sm font-semibold text-ink">Số câu hỏi</legend>
+                <input type="number" className={inputClass} aria-label="Số câu hỏi" min={5} max={50} required value={numQuestions} onChange={(event) => setNumQuestions(event.target.value)} />
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[5, 10, 20, 30, 50].map((count) => (
                     <label
                       key={count}
-                      className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${
-                        numQuestions === count
+                      className={`flex cursor-pointer items-center gap-3 rounded-md border p-4 transition ${
+                        Number(numQuestions) === count
                           ? "border-indigo-200 bg-indigo-50"
-                          : "border-slate-200 hover:bg-slate-50"
+                          : "border-line hover:bg-slate-50"
                       }`}
                     >
                       <input
                         type="radio"
                         name="quiz-question-count"
                         value={count}
-                        checked={numQuestions === count}
-                        onChange={() => setNumQuestions(count)}
+                        checked={Number(numQuestions) === count}
+                        onChange={() => setNumQuestions(String(count))}
                         className="h-4 w-4 accent-indigo-600"
                       />
-                      <span className="text-sm font-medium text-ink">{count} questions</span>
+                      <span className="text-sm font-medium text-ink">{count} câu hỏi</span>
                     </label>
                   ))}
                 </div>
-              </fieldset>
+                {additionalPdfs.length > 0 && /\.pdf$/i.test(readyDocuments.find(({ id }) => id === selectedDocumentId)?.title ?? "") && (
+                  <fieldset className="mt-4 grid gap-2">
+                    <legend className="mb-2 text-sm font-semibold">Thêm tối đa hai PDF cùng môn</legend>
+                    {additionalPdfs.map((doc) => <label key={doc.id} className="flex gap-2 text-sm">
+                      <input type="checkbox" checked={extraSources.includes(doc.id)} disabled={isGenerating || extraSources.length >= 2 && !extraSources.includes(doc.id)}
+                        onChange={(event) => setExtraSources((current) => event.target.checked ? [...current, doc.id] : current.filter((id) => id !== doc.id))} />
+                      <span className="break-all">{doc.title}</span>
+                    </label>)}
+                  </fieldset>
+                )}
+              </fieldset> : (
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-600">Dùng PDF có chữ, câu đánh số và bốn lựa chọn. Kiểm tra câu hỏi và đáp án trước khi lưu.</p>
+                  {draft && <p role="status" className="text-sm font-semibold">{importStats}</p>}
+                  {draft?.map((item, index) => <fieldset key={index} className="grid gap-2 rounded-md border border-line p-3">
+                    <legend className="px-1 text-sm font-semibold">Câu {index + 1}{item.source_page_number && ` · Trang ${item.source_page_number}`}</legend>
+                    <textarea required maxLength={4000} aria-label={`Nội dung câu ${index + 1}`} className={inputClass} value={item.question_text}
+                      onChange={(event) => updateDraft(index, { question_text: event.target.value })} />
+                    {item.options.map((option, pos) => <label key={pos} className="grid grid-cols-[auto_1fr] items-center gap-2 text-sm">
+                      {"ABCD"[pos]}
+                      <textarea required maxLength={4000} className={inputClass} value={option}
+                        onChange={(event) => updateDraft(index, { options: item.options.map((value, i) => i === pos ? event.target.value : value) })} />
+                    </label>)}
+                    <label className="grid gap-1 text-sm">Trang nguồn
+                      <input type="number" min={1} className={inputClass} value={item.source_page_number ?? ""}
+                        onChange={(event) => updateDraft(index, { source_page_number: event.target.value === "" ? null : Number(event.target.value) })} />
+                    </label>
+                    <label className="grid gap-1 text-sm">Đáp án đúng
+                      <select required className={inputClass} value={item.correct_answer ?? ""} onChange={(event) => updateDraft(index, {
+                        correct_answer: event.target.value === "" ? null : Number(event.target.value),
+                      })}>
+                        <option value="">Chọn đáp án</option>
+                        {Array.from("ABCD", (name, pos) => <option key={name} value={pos}>{name}</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className={secondaryButton} onClick={() => setDraft((current) => current?.filter((_, pos) => pos !== index) ?? null)}>Bỏ câu này</button>
+                  </fieldset>)}
+                  {draft && draft.length < 50 && <button type="button" className={secondaryButton} onClick={() => setDraft((current) => current && [...current, {
+                    question_text: "", options: ["", "", "", ""], correct_answer: null, source_page_number: null,
+                  }])}>Thêm câu bị thiếu</button>}
+                </div>
+              )}
 
-              <p className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
-                Each quiz uses one AI generation request. Questions are generated from the selected
-                document and answers are revealed after submission.
+              <p className="rounded-md bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+                Quiz dùng tài liệu bạn chọn. Đáp án sẽ hiện sau khi nộp bài.
               </p>
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setIsGeneratorOpen(false)}
                   disabled={isGenerating}
-                  className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                  className="rounded-md border border-line px-5 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
                 >
-                  Cancel
+                  Hủy
                 </button>
                 <button
                   type="submit"
-                  disabled={isGenerating || !selectedDocumentId}
-                  className="rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={isGenerating || !selectedDocumentId || mode === "import" && (draft?.length === 0 || !/\.pdf$/i.test(readyDocuments.find(({ id }) => id === selectedDocumentId)?.title ?? ""))}
+                  className="rounded-md bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isGenerating ? "Generating quiz…" : "Tạo Quiz bằng AI"}
+                  {isGenerating ? "Đang xử lý…" : mode === "ai" ? "Tạo quiz" : draft === null ? "Xem trước đề" : "Lưu đề và làm bài"}
                 </button>
               </div>
             </form>
@@ -907,7 +1189,7 @@ export function QuizWorkspace({ practice, documentId, courseId }: {
 
       {isOpeningQuiz && (
         <div className="sr-only" role="status">
-          Opening quiz…
+          Đang mở quiz…
         </div>
       )}
     </AppShell>

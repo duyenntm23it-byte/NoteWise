@@ -1,26 +1,32 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import get_current_user
 from app.core.db import get_db_session
 from app.models.user import User
 from app.schemas.quiz import (
+    ImportPreview,
+    ImportQuizRequest,
+    ImportSource,
     QuizAttemptRead,
     QuizGenerateRequest,
     QuizRead,
     QuizSubmitRequest,
     QuizSummary,
 )
+from app.services.quiz_import import preview_import, save_import
 from app.services.quizzes import (
     InvalidQuizOutput,
     QuizDocumentEmpty,
     QuizDocumentNotReady,
     QuizGenerator,
     QuizQuestionNotInQuiz,
+    delete_user_quiz,
     generate_document_quiz,
+    get_latest_quiz_attempt,
     get_quiz_generator,
     get_user_quiz,
     list_user_quizzes,
@@ -47,6 +53,7 @@ async def generate_quiz(
             session,
             user_id=current_user.id,
             document_id=payload.document_id,
+            document_ids=payload.document_ids,
             num_questions=payload.num_questions,
             generator=generator,
             focus=payload.focus,
@@ -72,6 +79,34 @@ async def generate_quiz(
         ) from exc
 
 
+@router.post("/import/preview", response_model=ImportPreview)
+async def preview_imported_quiz(
+    payload: ImportSource,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> ImportPreview:
+    try:
+        return await preview_import(session, current_user.id, payload.document_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (QuizDocumentEmpty, QuizDocumentNotReady) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/import", response_model=QuizRead, status_code=201)
+async def save_imported_quiz(
+    payload: ImportQuizRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> QuizRead:
+    try:
+        return await save_import(session, current_user.id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (QuizDocumentEmpty, QuizDocumentNotReady) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/", response_model=list[QuizSummary])
 async def list_quizzes(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -90,6 +125,29 @@ async def read_quiz(
     if quiz is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found.")
     return quiz
+
+
+@router.delete("/{quiz_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_quiz(
+    quiz_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    if not await delete_user_quiz(session, user_id=current_user.id, quiz_id=quiz_id):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bộ đề.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{quiz_id}/latest-attempt", response_model=QuizAttemptRead)
+async def read_latest_attempt(
+    quiz_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> QuizAttemptRead:
+    attempt = await get_latest_quiz_attempt(session, user_id=current_user.id, quiz_id=quiz_id)
+    if attempt is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm đề đã lưu.")
+    return attempt
 
 
 @router.post("/{quiz_id}/submit", response_model=QuizAttemptRead)

@@ -65,9 +65,12 @@ function responseError(payload: unknown): string {
     "detail" in payload &&
     typeof payload.detail === "string"
   ) {
-    return payload.detail;
+    if (payload.detail === "Incorrect email or password") return "Email hoặc mật khẩu không đúng.";
+    if (payload.detail === "An account with this email already exists") return "Email này đã được đăng ký.";
+    if (payload.detail === "Invalid or expired access token") return "Phiên đã hết hạn. Hãy đăng nhập lại.";
+    return "Không thể xác thực tài khoản. Hãy thử lại.";
   }
-  return "The request could not be completed. Please try again.";
+  return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -103,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           throw new Error(responseError(payload));
         }
         if (!isAuthUser(payload)) {
-          throw new Error("The API returned an unexpected profile response.");
+          throw new Error("Phản hồi hồ sơ không hợp lệ.");
         }
         if (!cancelled) {
           setUser(payload);
@@ -112,7 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!cancelled) {
           setSessionError(
-            error instanceof Error ? error.message : "Unable to restore your session.",
+            error instanceof Error ? error.message : "Không thể khôi phục phiên đăng nhập.",
           );
         }
       } finally {
@@ -150,7 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(responseError(payload));
     }
     if (!isTokenResponse(payload)) {
-      throw new Error("The API returned an unexpected authentication response.");
+      throw new Error("Phản hồi xác thực không hợp lệ.");
     }
     return payload;
   }
@@ -167,7 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(responseError(profilePayload));
       }
       if (!isAuthUser(profilePayload)) {
-        throw new Error("The API returned an unexpected profile response.");
+        throw new Error("Phản hồi hồ sơ không hợp lệ.");
       }
       authenticatedUser = profilePayload;
     }

@@ -1,17 +1,18 @@
 import os
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.models.course import Course
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.schemas.quiz import (
@@ -25,6 +26,7 @@ from app.schemas.quiz import (
     SubmittedAnswer,
 )
 from app.schemas.study import ReviewSource
+from app.services.analytics import selected_answers
 from app.services.rag import GeminiAnswerService
 
 MAX_CONTEXT_CHARS = 12_000
@@ -62,6 +64,7 @@ class QuizExcerpt:
     chunk_index: int
     page_number: int | None
     content: str
+    document_id: UUID | None = None
 
 
 class QuizGenerator(Protocol):
@@ -74,13 +77,15 @@ class GeminiQuizGenerator:
 
     async def generate(self, context: list[QuizExcerpt], num_questions: int) -> GeneratedQuiz:
         excerpt_text = "\n\n".join(
-            f"[{excerpt.excerpt_number}] (chunk {excerpt.chunk_index}, "
+            f"[{excerpt.excerpt_number}] (source {excerpt.document_id}, "
+            f"chunk {excerpt.chunk_index}, "
             f"page {excerpt.page_number if excerpt.page_number is not None else 'N/A'})\n"
             f"{excerpt.content}"
             for excerpt in context
         )
         prompt = (
             f"Create exactly {num_questions} quiz questions from these excerpts.\n\n"
+            f"Include at least one question from every distinct source document.\n"
             f"Document excerpts:\n{excerpt_text}"
         )
         try:
@@ -194,6 +199,11 @@ def validate_generated_quiz(
             raise InvalidQuizOutput("Each quiz question must have an explanation.")
         if question.source_excerpt not in valid_source_numbers:
             raise InvalidQuizOutput("A quiz question cites an unknown source excerpt.")
+    used = {question.source_excerpt for question in quiz.questions}
+    if {item.document_id for item in context if item.excerpt_number in used} != {
+        item.document_id for item in context
+    }:
+        raise InvalidQuizOutput("Đề chưa có câu hỏi từ tất cả tài liệu được chọn.")
     return quiz
 
 
@@ -214,25 +224,42 @@ def player_quiz_read(quiz: Quiz) -> QuizRead:
     )
 
 
+async def get_quiz_documents(
+    session: AsyncSession, user_id: UUID, ids: list[UUID], *, exam: bool, lock: bool = False
+) -> list[Document]:
+    query = select(Document).where(
+        Document.user_id == user_id, Document.id.in_(ids)
+    ).order_by(Document.id)
+    result = await session.scalars(query.with_for_update() if lock else query)
+    found = {doc.id: doc for doc in result}
+    if not ids or len(found) != len(ids):
+        raise LookupError("Document not found.")
+    documents = [found[item] for item in ids]
+    if any(doc.status != DocumentStatus.READY.value for doc in documents):
+        raise QuizDocumentNotReady("Document is not ready for quiz generation.")
+    if exam and (any(doc.file_type != "pdf" for doc in documents) or (
+        len(documents) > 1 and (documents[0].course_id is None or
+                               len({doc.course_id for doc in documents}) != 1)
+    )):
+        raise QuizDocumentEmpty("Chọn các PDF sẵn sàng thuộc cùng một môn.")
+    return documents
+
+
 async def generate_document_quiz(
     session: AsyncSession,
     *,
     user_id: UUID,
-    document_id: UUID,
+    document_id: UUID | None,
+    document_ids: list[UUID] | None = None,
     num_questions: int,
     generator: QuizGenerator,
     focus: ReviewSource | None = None,
 ) -> QuizRead:
-    document = await session.scalar(
-        select(Document).where(Document.id == document_id, Document.user_id == user_id)
-    )
-    if document is None:
-        raise LookupError("Document not found.")
-    if document.status != DocumentStatus.READY.value:
-        raise QuizDocumentNotReady("Document is not ready for quiz generation.")
-
-    chunks_query = select(DocumentChunk).where(DocumentChunk.document_id == document.id)
-    label = "Quiz"
+    ids = document_ids or ([document_id] if document_id is not None else [])
+    documents = await get_quiz_documents(session, user_id, ids, exam=document_ids is not None)
+    primary = documents[0]
+    chunks_query = select(DocumentChunk).where(DocumentChunk.document_id.in_(ids))
+    label = "Đề thi thử" if document_ids is not None else "Quiz"
     if focus is not None:
         if focus.page_number is not None:
             chunks_query = chunks_query.where(DocumentChunk.page_number == focus.page_number)
@@ -241,9 +268,20 @@ async def generate_document_quiz(
             chunks_query = chunks_query.where(DocumentChunk.chunk_index == focus.chunk_index)
             label = f"Passage {focus.chunk_index + 1} Practice"
     chunks_result = await session.scalars(chunks_query.order_by(DocumentChunk.chunk_index))
-    context = select_even_context(chunks_result.all())
-    if not context:
-        raise QuizDocumentEmpty("This document has no content available for quiz generation.")
+    chunks = chunks_result.all()
+    context: list[QuizExcerpt] = []
+    for doc in documents:
+        selected = select_even_context(
+            [chunk for chunk in chunks if chunk.document_id == doc.id],
+            max_chars=max(MAX_CONTEXT_CHARS, num_questions * 900) // len(documents),
+        )
+        if not selected:
+            raise QuizDocumentEmpty("This document has no content available for quiz generation.")
+        offset = len(context)
+        context.extend(replace(item, excerpt_number=item.excerpt_number + offset,
+                               document_id=doc.id) for item in selected)
+    source_titles = {doc.id: doc.title for doc in documents}
+    primary_id = primary.id
 
     await session.commit()
 
@@ -267,7 +305,9 @@ async def generate_document_quiz(
     source_by_number = {excerpt.excerpt_number: excerpt for excerpt in context}
     quiz = Quiz(
         user_id=user_id,
-        document_id=document_id,
+        document_id=primary_id,
+        kind=("exam_multi" if len(ids) > 1 else "exam") if document_ids is not None
+        else ("practice" if focus else "legacy"),
         title=label,
         total_questions=num_questions,
         questions=[
@@ -277,6 +317,8 @@ async def generate_document_quiz(
                 options=[option.strip() for option in item.options],
                 correct_answer=item.correct_answer,
                 explanation=item.explanation.strip(),
+                source_document_id=source_by_number[item.source_excerpt].document_id,
+                source_document_title=source_titles[source_by_number[item.source_excerpt].document_id],
                 source_chunk_index=source_by_number[item.source_excerpt].chunk_index,
                 source_page_number=source_by_number[item.source_excerpt].page_number,
             )
@@ -284,20 +326,13 @@ async def generate_document_quiz(
         ],
     )
     async with session.begin():
-        persisted_document = await session.scalar(
-            select(Document)
-            .where(
-                Document.id == document_id,
-                Document.user_id == user_id,
-            )
-            .with_for_update()
+        persisted_documents = await get_quiz_documents(
+            session, user_id, ids, exam=document_ids is not None, lock=True
         )
-        if persisted_document is None:
-            raise LookupError("Document not found.")
-        if persisted_document.status != DocumentStatus.READY.value:
-            raise QuizDocumentNotReady("Document is not ready for quiz generation.")
+        persisted_document = persisted_documents[0]
         session.add(quiz)
-        quiz.title = f"{persisted_document.title[:254 - len(label)]} {label}"
+        if len(ids) == 1:
+            quiz.title = f"{persisted_document.title[:254 - len(label)]} {label}"
         await session.flush()
     return player_quiz_read(quiz)
 
@@ -311,7 +346,9 @@ async def list_user_quizzes(session: AsyncSession, user_id: UUID) -> list[QuizSu
         .scalar_subquery()
     )
     result = await session.execute(
-        select(Quiz, latest_score.label("latest_score"))
+        select(Quiz, Document.title, Document.course_id, Course.name, latest_score)
+        .join(Document, Quiz.document_id == Document.id)
+        .outerjoin(Course, Document.course_id == Course.id)
         .where(Quiz.user_id == user_id)
         .order_by(Quiz.created_at.desc(), Quiz.id.desc())
     )
@@ -322,8 +359,13 @@ async def list_user_quizzes(session: AsyncSession, user_id: UUID) -> list[QuizSu
             total_questions=quiz.total_questions,
             created_at=quiz.created_at,
             latest_score=score,
+            document_id=quiz.document_id,
+            document_title=title,
+            course_id=course_id,
+            course_name=course_name,
+            kind=quiz.kind,
         )
-        for quiz, score in result.all()
+        for quiz, title, course_id, course_name, score in result.all()
     ]
 
 
@@ -334,6 +376,57 @@ async def get_user_quiz(session: AsyncSession, *, user_id: UUID, quiz_id: UUID) 
         .where(Quiz.id == quiz_id, Quiz.user_id == user_id)
     )
     return player_quiz_read(quiz) if quiz is not None else None
+
+
+async def delete_user_quiz(session: AsyncSession, *, user_id: UUID, quiz_id: UUID) -> bool:
+    async with session.begin():
+        deleted = await session.scalar(
+            delete(Quiz).where(Quiz.id == quiz_id, Quiz.user_id == user_id).returning(Quiz.id)
+        )
+    return deleted is not None
+
+
+async def get_latest_quiz_attempt(
+    session: AsyncSession, *, user_id: UUID, quiz_id: UUID
+) -> QuizAttemptRead | None:
+    row = (await session.execute(
+        select(QuizAttempt, Quiz)
+        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        .options(selectinload(Quiz.questions), selectinload(Quiz.document))
+        .where(Quiz.id == quiz_id, Quiz.user_id == user_id, QuizAttempt.user_id == user_id)
+        .order_by(QuizAttempt.completed_at.desc(), QuizAttempt.id.desc())
+        .limit(1)
+    )).one_or_none()
+    if row is None:
+        return None
+    attempt, quiz = row
+    results = _grade_questions(quiz, selected_answers(attempt.answers))
+    return QuizAttemptRead(score=attempt.score, total=quiz.total_questions, results=results)
+
+
+def _grade_questions(
+    quiz: Quiz, selected: dict[str, int | None]
+) -> list[QuizQuestionResult]:
+    results = []
+    for question in sorted(quiz.questions, key=lambda item: item.position):
+        choice = selected.get(str(question.id))
+        results.append(QuizQuestionResult(
+            question_id=question.id,
+            position=question.position,
+            question_text=question.question_text,
+            options=question.options,
+            selected_index=choice,
+            correct_answer=question.correct_answer,
+            is_correct=choice == question.correct_answer,
+            explanation=question.explanation,
+            source_document_title=question.source_document_title or quiz.document.title,
+            source_document_id=(
+                question.source_document_id if question.source_document_title else quiz.document_id
+            ),
+            source_chunk_index=question.source_chunk_index,
+            source_page_number=question.source_page_number,
+        ))
+    return results
 
 
 async def submit_quiz_answers(
@@ -351,37 +444,16 @@ async def submit_quiz_answers(
     if quiz is None:
         raise LookupError("Quiz not found.")
 
-    questions = sorted(quiz.questions, key=lambda item: item.position)
-    question_by_id = {question.id: question for question in questions}
-    submitted_by_id = {answer.question_id: answer for answer in answers}
-    if any(question_id not in question_by_id for question_id in submitted_by_id):
+    selected = {str(answer.question_id): answer.selected_index for answer in answers}
+    if selected.keys() - {str(question.id) for question in quiz.questions}:
         raise QuizQuestionNotInQuiz("One or more submitted questions do not belong to this quiz.")
 
-    result_items: list[QuizQuestionResult] = []
-    score = 0
-    stored_answers: list[dict[str, int | str | None]] = []
-    for question in questions:
-        submitted = submitted_by_id.get(question.id)
-        selected_index = submitted.selected_index if submitted is not None else None
-        is_correct = selected_index == question.correct_answer
-        score += int(is_correct)
-        stored_answers.append({"question_id": str(question.id), "selected_index": selected_index})
-        result_items.append(
-            QuizQuestionResult(
-                question_id=question.id,
-                position=question.position,
-                question_text=question.question_text,
-                options=question.options,
-                selected_index=selected_index,
-                correct_answer=question.correct_answer,
-                is_correct=is_correct,
-                explanation=question.explanation,
-                source_document_title=quiz.document.title,
-                source_chunk_index=question.source_chunk_index,
-                source_page_number=question.source_page_number,
-            )
-        )
-
+    result_items = _grade_questions(quiz, selected)
+    score = sum(item.is_correct for item in result_items)
+    stored_answers = [
+        {"question_id": str(item.question_id), "selected_index": item.selected_index}
+        for item in result_items
+    ]
     total = quiz.total_questions
     persisted_quiz_id = quiz.id
     await session.commit()

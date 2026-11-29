@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { HomeWorkspace } from "@/components/home-workspace";
 
 export const metadata: Metadata = {
-  title: "Dashboard",
-  description: "Your personal NoteWise learning workspace and study tools.",
+  title: "Hôm nay",
+  description: "Xem phần nên ôn hôm nay.",
 };
 
 export default function DashboardPage() {

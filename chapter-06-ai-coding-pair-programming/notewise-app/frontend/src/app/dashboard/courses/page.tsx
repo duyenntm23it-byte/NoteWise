@@ -3,12 +3,17 @@ import type { Metadata } from "next";
 import { CourseWorkspace } from "@/components/course-workspace";
 import { StudyWorkspace } from "@/components/study-workspace";
 
-export const metadata: Metadata = { title: "Courses" };
+export const metadata: Metadata = { title: "Môn học" };
 
 export default async function CoursesPage({ searchParams }: {
-  searchParams: Promise<{ course?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { course } = await searchParams;
+  const { course, tab, focus, new: create } = await searchParams;
   const courseId = typeof course === "string" ? course : "";
-  return <StudyWorkspace><CourseWorkspace key={courseId} initialCourseId={courseId} /></StudyWorkspace>;
+  return (
+    <StudyWorkspace>
+      <CourseWorkspace key={courseId || (create === "1" ? "create" : "list")} courseId={courseId} tab={tab === "plan" || tab === "progress" ? tab : "materials"}
+        focus={typeof focus === "string" ? focus : undefined} create={create === "1"} />
+    </StudyWorkspace>
+  );
 }

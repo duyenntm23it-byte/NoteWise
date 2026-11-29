@@ -44,6 +44,19 @@ function isDocumentItem(value: unknown): value is DocumentItem {
   );
 }
 
+const materialErrors: Record<string, string> = {
+  "A filename is required.": "Tệp cần có tên.",
+  "Only PDF and TXT files are supported.": "Chỉ hỗ trợ tệp PDF và TXT.",
+  "The uploaded file is not a valid PDF.": "Tệp đã chọn không phải PDF hợp lệ.",
+  "Text files must contain UTF-8 text.": "Tệp TXT cần chứa văn bản UTF-8.",
+  "Text files must use UTF-8 encoding.": "Hãy lưu tệp TXT bằng mã hóa UTF-8.",
+  "The uploaded file exceeds the configured size limit.": "Tệp vượt quá dung lượng cho phép.",
+  "The uploaded file is empty.": "Tệp đã tải lên đang rỗng.",
+  "Course not found.": "Không tìm thấy môn học.",
+  "Document storage is unavailable.": "Kho lưu tệp tạm thời gián đoạn. Hãy thử lại.",
+  "Document not found.": "Không tìm thấy tài liệu.",
+};
+
 function getApiError(value: unknown): string {
   if (
     typeof value === "object" &&
@@ -51,9 +64,9 @@ function getApiError(value: unknown): string {
     "detail" in value &&
     typeof value.detail === "string"
   ) {
-    return value.detail;
+    return materialErrors[value.detail] ?? value.detail;
   }
-  return "The request could not be completed. Please try again.";
+  return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
 export function MaterialsHub({ courseId }: { courseId?: string }) {
@@ -89,35 +102,35 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
         throw new Error(getApiError(payload));
       }
       if (!Array.isArray(payload) || !payload.every(isDocumentItem)) {
-        throw new Error("The API returned an unexpected document list.");
+        throw new Error("Phản hồi danh sách tài liệu không hợp lệ.");
       }
       setDocuments(payload);
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load your materials.");
+      setError(loadError instanceof Error ? loadError.message : "Không thể tải danh sách tài liệu.");
     } finally {
       setIsLoadingDocuments(false);
     }
   }, []);
 
   useEffect(() => {
-    if (user) {
+    if (user && !courseId) {
       void loadDocuments();
     }
-  }, [loadDocuments, user]);
+  }, [courseId, loadDocuments, user]);
 
   function uploadFile(file: File) {
     setError(null);
     if (!/\.(pdf|txt)$/i.test(file.name)) {
-      setError("Choose a PDF or TXT file.");
+      setError("Chọn tệp PDF hoặc TXT.");
       return;
     }
     if (file.size === 0) {
-      setError("This file is empty. Choose a document with content.");
+      setError("Tệp đang rỗng. Hãy chọn tệp có nội dung.");
       return;
     }
     if (file.size > MAX_UPLOAD_SIZE) {
-      setError("Files must be 20 MB or smaller.");
+      setError("Dung lượng tệp tối đa 20 MB.");
       return;
     }
 
@@ -149,14 +162,15 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
       try {
         payload = JSON.parse(request.responseText) as unknown;
       } catch {
-        setError("The server returned an unreadable response.");
+        setError("Không đọc được phản hồi từ máy chủ.");
         setUploadProgress(null);
         return;
       }
       if (request.status < 200 || request.status >= 300) {
         setUploadProgress(null);
         const message = getApiError(payload);
-        void loadDocuments().finally(() => setError(message));
+        if (courseId) setError(message);
+        else void loadDocuments().finally(() => setError(message));
         return;
       }
       if (courseId) {
@@ -167,11 +181,11 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
       void loadDocuments().finally(() => setUploadProgress(null));
     };
     request.onerror = () => {
-      setError("Could not reach the server. Check your connection and try again.");
+      setError("Không thể kết nối máy chủ. Hãy kiểm tra mạng và thử lại.");
       setUploadProgress(null);
     };
     request.onabort = () => {
-      setError("The upload was canceled.");
+      setError("Đã hủy tải tệp.");
       setUploadProgress(null);
     };
     request.send(body);
@@ -188,7 +202,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
   }
 
   async function deleteDocument(document: DocumentItem) {
-    if (!window.confirm(`Delete "${document.title}" and its processed chunks?`)) {
+    if (!window.confirm(`Xóa "${document.title}" và các đoạn đã xử lý?`)) {
       return;
     }
     const token = getStoredAccessToken();
@@ -214,7 +228,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
       }
       setDocuments((current) => current.filter((item) => item.id !== document.id));
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : "Could not delete the file.");
+      setError(deleteError instanceof Error ? deleteError.message : "Không thể xóa tệp.");
     } finally {
       setDeletingDocumentId(null);
     }
@@ -224,7 +238,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
     return (
       <main className="grid min-h-screen place-items-center bg-slate-50 px-5">
         <p className="text-sm font-medium text-slate-500" role={sessionError ? "alert" : "status"}>
-          {sessionError ?? "Loading your workspace…"}
+          {sessionError ?? "Đang mở khu vực học tập…"}
         </p>
       </main>
     );
@@ -234,25 +248,21 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
     <AppShell>
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-sm font-semibold text-brand">YOUR KNOWLEDGE LIBRARY</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            Material Hub
+            {courseId ? "Tải tài liệu lên" : "Kho tài liệu"}
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500 sm:text-base">
-            Upload lecture notes and PDFs. NoteWise will prepare your materials for grounded
-            search and study.
+            Tải tài liệu để hỏi đáp có nguồn và luyện tập theo từng phần.
           </p>
         </div>
-        <span className="inline-flex w-fit rounded-full bg-white px-3 py-1.5 text-sm font-medium text-slate-600 ring-1 ring-slate-200">
-          {documents.length} {documents.length === 1 ? "document" : "documents"}
-        </span>
+        {!courseId && <span className="inline-flex w-fit rounded bg-indigo-50 px-3 py-1.5 text-sm font-medium text-brand">{documents.length} tài liệu</span>}
       </section>
 
       {courseId && (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4 text-sm">
-          <p>This upload will be added to the selected course.</p>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md bg-indigo-50 p-4 text-sm">
+          <p>Tệp sẽ được thêm trực tiếp vào môn đã chọn.</p>
           <Link href={`/dashboard/courses?course=${encodeURIComponent(courseId)}`}
-            className="font-semibold text-brand">Back to course</Link>
+            className="font-semibold text-brand">Về môn học</Link>
         </div>
       )}
 
@@ -272,7 +282,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
             setIsDragging(false);
             handleFileSelection(event.dataTransfer.files);
           }}
-          className={`flex min-h-56 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition sm:min-h-64 ${
+          className={`flex min-h-56 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-8 text-center transition sm:min-h-64 ${
             isDragging
               ? "border-brand bg-indigo-50"
               : "border-slate-300 bg-white hover:border-indigo-300 hover:bg-indigo-50/40"
@@ -280,17 +290,17 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
         >
           <span
             aria-hidden="true"
-            className="grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-2xl text-brand"
+            className="grid h-14 w-14 place-items-center rounded-lg bg-indigo-50 text-2xl text-brand"
           >
             ↑
           </span>
           <span className="mt-5 text-lg font-semibold text-ink">
-            Drop your materials here
+            Kéo thả tài liệu vào đây
           </span>
           <span className="mt-2 text-sm text-slate-500">
-            or <span className="font-semibold text-brand">browse files</span> from your device
+            hoặc <span className="font-semibold text-accent">chọn tệp</span> từ thiết bị
           </span>
-          <span className="mt-3 text-xs text-slate-400">PDF or TXT · Up to 20 MB</span>
+          <span className="mt-3 text-xs text-slate-400">PDF hoặc TXT · Tối đa 20 MB</span>
           <input
             ref={fileInputRef}
             id="material-upload"
@@ -303,7 +313,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
         </label>
         {uploadProgress && (
           <div
-            className="mt-4 rounded-xl border border-indigo-100 bg-white p-4"
+            className="mt-4 rounded-md border border-indigo-100 bg-white p-4"
             role="status"
             aria-live="polite"
           >
@@ -311,46 +321,46 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
               <span className="truncate font-medium text-ink">{uploadProgress.fileName}</span>
               <span className="shrink-0 text-slate-500">
                 {uploadProgress.processing
-                  ? "Processing document…"
+                  ? "Đang xử lý tài liệu…"
                   : `${uploadProgress.percent}%`}
               </span>
             </div>
             <div
               className="mt-3 h-2 overflow-hidden rounded-full bg-indigo-100"
               role="progressbar"
-              aria-label="Document upload and processing progress"
+              aria-label="Tiến độ tải và xử lý tài liệu"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={uploadProgress.percent}
+              aria-valuenow={uploadProgress.processing ? undefined : uploadProgress.percent}
             >
               <div
-                className="h-full rounded-full bg-brand transition-all duration-300"
-                style={{ width: `${uploadProgress.percent}%` }}
+                className={`h-full rounded-full bg-brand transition-all duration-300 ${uploadProgress.processing ? "motion-safe:animate-pulse" : ""}`}
+                style={{ width: uploadProgress.processing ? "100%" : `${uploadProgress.percent}%` }}
               />
             </div>
             <p className="mt-2 text-xs text-slate-500">
               {uploadProgress.processing
-                ? "Extracting text and generating embeddings"
-                : "Uploading securely"}
+                ? "Đang trích xuất và lập chỉ mục nội dung"
+                : "Đang tải tệp lên"}
             </p>
           </div>
         )}
         {error && (
           <p
             role="alert"
-            className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+            className="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
           >
             {error}
           </p>
         )}
       </section>
 
-      <section className="mt-10">
+      {!courseId && <section className="mt-10">
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-ink">Your materials</h2>
+            <h2 className="text-lg font-semibold text-ink">Tài liệu đã tải</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Uploaded documents and their processing status.
+              Danh sách tệp và trạng thái xử lý.
             </p>
           </div>
           <button
@@ -359,23 +369,23 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
             disabled={isLoadingDocuments}
             className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 disabled:opacity-50"
           >
-            Refresh
+            Làm mới
           </button>
         </div>
 
         {isLoadingDocuments ? (
-          <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">
-            Loading your materials…
+          <div className="rounded-lg border border-line bg-white px-6 py-12 text-center text-sm text-slate-500">
+            Đang tải tài liệu…
           </div>
         ) : documents.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center">
-            <p className="font-semibold text-ink">Your library is ready for its first material.</p>
+          <div className="rounded-lg border border-line bg-white px-6 py-12 text-center">
+            <p className="font-semibold text-ink">Kho tài liệu đang trống</p>
             <p className="mt-2 text-sm text-slate-500">
-              Upload a PDF or TXT file above to get started.
+              Tải PDF hoặc TXT để bắt đầu.
             </p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-hidden rounded-lg border border-line bg-white shadow-sm">
             <ul className="divide-y divide-slate-100">
               {documents.map((document) => (
                 <li
@@ -385,20 +395,20 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
                   <div className="flex min-w-0 items-center gap-4">
                     <span
                       aria-hidden="true"
-                      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-xs font-bold uppercase text-slate-600"
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-slate-100 text-xs font-bold uppercase text-slate-600"
                     >
                       {document.file_type}
                     </span>
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-ink">{document.title}</p>
                       <p className="mt-1 text-xs text-slate-500">
-                        {new Date(document.created_at).toLocaleDateString(undefined, {
+                        {new Date(document.created_at).toLocaleDateString("vi-VN", {
                           year: "numeric",
                           month: "short",
                           day: "numeric",
                         })}
                         {document.status === "ready" &&
-                          ` · ${document.chunk_count} ${document.chunk_count === 1 ? "chunk" : "chunks"}`}
+                          ` · ${document.chunk_count} đoạn`}
                       </p>
                     </div>
                   </div>
@@ -423,19 +433,19 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
                         }`}
                       />
                       {document.status === "ready"
-                        ? "Ready"
+                        ? "Sẵn sàng"
                         : document.status === "failed"
-                          ? "Failed"
-                          : "Processing"}
+                          ? "Thất bại"
+                          : "Đang xử lý"}
                     </span>
                     <button
                       type="button"
                       onClick={() => void deleteDocument(document)}
                       disabled={deletingDocumentId === document.id}
-                      aria-label={`Delete ${document.title}`}
+                      aria-label={`Xóa ${document.title}`}
                       className="rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 focus:outline-none focus:ring-4 focus:ring-rose-100 disabled:opacity-50"
                     >
-                      {deletingDocumentId === document.id ? "Deleting…" : "Delete"}
+                      {deletingDocumentId === document.id ? "Đang xóa…" : "Xóa"}
                     </button>
                   </div>
                 </li>
@@ -443,7 +453,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
             </ul>
           </div>
         )}
-      </section>
+      </section>}
     </AppShell>
   );
 }

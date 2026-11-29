@@ -1,30 +1,44 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { buttonClass, inputClass, linkClass, planHref, studyRequest, type Course, type CourseList } from "@/lib/study";
+import { CoursePlan } from "@/components/study-plan-workspace";
+import { quizLibraryHref } from "@/lib/quiz-library";
+import { buttonClass, courseHref, displayDay, examCountdown, inputClass, linkClass, localDay, materialStatuses, panelClass, secondaryButton, studyRequest, titleClass, type Course, type CourseList, type CourseTab } from "@/lib/study";
 
-export function CourseWorkspace({ initialCourseId }: { initialCourseId: string }) {
+const coursesHref = "/dashboard/courses";
+const tabs: { id: CourseTab | "quizzes"; label: string }[] = [
+  { id: "materials", label: "Tài liệu" },
+  { id: "quizzes", label: "Bộ đề" },
+  { id: "progress", label: "Tiến độ" },
+];
+
+type Material = CourseList["materials"][number];
+
+export function CourseWorkspace({ courseId, tab, focus, create }: {
+  courseId: string; tab: CourseTab; focus?: string; create: boolean;
+}) {
+  const router = useRouter();
   const [data, setData] = useState<CourseList | null>(null);
-  const [selectedId, setSelectedId] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [today, setToday] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const selected = data?.courses.find(({ id }) => id === selectedId);
-  const courseMaterials = data?.materials.filter(({ course_id }) => course_id === selectedId) ?? [];
-  const otherMaterials = data?.materials.filter(({ course_id }) => course_id !== selectedId) ?? [];
+  const selected = data?.courses.find(({ id }) => id === courseId);
 
   useEffect(() => {
     const controller = new AbortController();
-    studyRequest<CourseList>("/", undefined, controller.signal).then((payload) => {
-      setData(payload);
-      setSelectedId(payload.courses.find(({ id }) => id === initialCourseId)?.id ?? payload.courses[0]?.id ?? "");
-    }).catch((failure: unknown) => {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Could not load courses.");
+    setToday(localDay());
+    studyRequest<CourseList>("/", undefined, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setData(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Không thể tải danh sách môn học.");
     });
     return () => controller.abort();
-  }, [initialCourseId]);
+  }, [refresh]);
 
   async function saveCourse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,18 +58,22 @@ export function CourseWorkspace({ initialCourseId }: { initialCourseId: string }
       setData((current) => current && {
         ...current,
         courses: [...current.courses.filter(({ id }) => id !== course.id), course]
-          .sort((left, right) => left.name.localeCompare(right.name)),
+          .sort((left, right) => left.name.localeCompare(right.name, "vi")),
       });
-      setSelectedId(course.id);
-      setNotice("Course saved.");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save course.");
+      if (selected) {
+        setNotice("Đã lưu cài đặt môn.");
+        setRefresh((value) => value + 1);
+      } else {
+        router.push(courseHref(course.id));
+      }
+    } catch {
+      setError("Không thể lưu môn học. Hãy kiểm tra thông tin và thử lại.");
     } finally {
       setPending(false);
     }
   }
 
-  async function assignMaterial(material: CourseList["materials"][number], destination: string) {
+  async function assignMaterial(material: Material, destination: string) {
     setPending(true);
     setError("");
     setNotice("");
@@ -71,127 +89,259 @@ export function CourseWorkspace({ initialCourseId }: { initialCourseId: string }
           ? { ...item, course_id: destination || null }
           : item),
       });
-      setNotice("Material assignment updated.");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not assign material.");
+      setNotice(destination ? "Đã thêm tài liệu vào môn." : "Đã gỡ tài liệu khỏi môn.");
+    } catch {
+      setError("Không thể cập nhật tài liệu của môn. Hãy thử lại.");
     } finally {
       setPending(false);
     }
   }
 
+  if (!data) {
+    return (
+      <>
+        <h1 className={titleClass}>Môn học</h1>
+        {error ? <div className="mt-5" role="alert"><p>{error}</p><button className={`mt-3 ${secondaryButton}`} onClick={() => {
+          setError("");
+          setRefresh((value) => value + 1);
+        }}>Thử lại</button></div> : <p className="mt-5" role="status">Đang tải môn học…</p>}
+      </>
+    );
+  }
+
+  if (courseId && !selected) {
+    return <section className={`${panelClass} p-6`}><h1 className={titleClass}>Không tìm thấy môn học</h1><Link href={coursesHref} className={`mt-4 ${secondaryButton}`}>Về danh sách môn</Link></section>;
+  }
+
+  const feedback = (
+    <>
+      {error && <p role="alert" className="my-4 rounded-md bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+      {notice && <p role="status" className="my-4 rounded-md bg-teal-50 p-3 text-sm text-teal-800">{notice}</p>}
+    </>
+  );
+
+  if (!selected) {
+    return create ? (
+      <>
+        <Link href={coursesHref} className={`text-sm ${linkClass}`}>← Môn học</Link>
+        <section className={`mt-4 max-w-2xl p-5 sm:p-7 ${panelClass}`}>
+          <h1 className={titleClass}>Tạo môn học</h1>
+          <p className="mt-2 text-sm text-slate-600">Bạn có thể bổ sung ngày thi sau.</p>
+          {feedback}
+          <CourseForm pending={pending} onSubmit={saveCourse} />
+        </section>
+      </>
+    ) : <CourseListView data={data} today={today} />;
+  }
+
+  const assigned = data.materials.filter(({ course_id }) => course_id === selected.id);
+  const available = data.materials.filter(({ course_id }) => course_id !== selected.id);
+  const uploadHref = `/dashboard/materials?course=${encodeURIComponent(selected.id)}`;
+
   return (
     <>
-      <h1 className="text-3xl font-bold text-ink">Courses</h1>
-      <p className="mt-2 text-slate-600">Group your materials and set a daily study budget for each course.</p>
-      {error && <p role="alert" className="mt-4 text-rose-700">{error}</p>}
-      {notice && <p role="status" className="mt-4 text-emerald-800">{notice}</p>}
-      {!data && !error && <p role="status" className="mt-4">Loading courses…</p>}
-      {data && (
-        <>
-          <div className="mt-6 grid gap-5 lg:grid-cols-[240px_1fr]">
-            <nav aria-label="Your courses" className="flex flex-col items-start gap-2">
-              <button type="button" disabled={pending} aria-pressed={!selected} onClick={() => setSelectedId("")}
-                className={linkClass}>+ New course</button>
-              {data.courses.map((course) => (
-                <button key={course.id} type="button" disabled={pending} aria-pressed={course.id === selectedId}
-                  onClick={() => setSelectedId(course.id)}
-                  className={`w-full rounded-lg px-3 py-2 text-left ${course.id === selectedId ? "bg-indigo-100 font-semibold text-indigo-900" : "hover:bg-slate-100"}`}>
-                  {course.name}
-                </button>
-              ))}
-            </nav>
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
-              <h2 className="text-xl font-semibold">{selected ? "Course settings" : "New course"}</h2>
-              <form key={selectedId} onSubmit={saveCourse} className="mt-4">
-                <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
-                  <label className="grid gap-1 text-sm font-medium sm:col-span-2">
-                    Course name
-                    <input name="name" required maxLength={100} defaultValue={selected?.name} className={inputClass} />
-                  </label>
-                  <label className="grid gap-1 text-sm font-medium">
-                    Exam date
-                    <input name="exam_date" type="date" defaultValue={selected?.exam_date ?? ""} className={inputClass} />
-                  </label>
-                  <label className="grid gap-1 text-sm font-medium">
-                    Minutes per day
-                    <input name="daily_minutes" type="number" min={5} max={240} required defaultValue={selected?.daily_minutes ?? 30} className={inputClass} />
-                  </label>
-                  <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
-                    <button type="submit" className={buttonClass}>{selected ? "Save changes" : "Create course"}</button>
-                  </div>
-                </fieldset>
-              </form>
-            </section>
+      <nav aria-label="Đường dẫn" className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+        <Link href={coursesHref} className={linkClass}>Môn học</Link>
+        <span aria-hidden> / </span><span className="min-w-0 break-words">{selected.name}</span>
+      </nav>
+      <header className={`p-5 sm:p-7 ${panelClass}`}>
+        <div className="flex flex-wrap items-center justify-between gap-5">
+          <div className="min-w-0">
+            <p className="mb-2 flex flex-wrap gap-2 font-label text-xs font-semibold text-brand">
+              <span className="rounded bg-indigo-50 px-2 py-1">{examCountdown(selected.exam_date, today)}{selected.exam_date && ` · ${displayDay(selected.exam_date)}`}</span>
+              <span className="rounded bg-slate-100 px-2 py-1">{selected.daily_minutes} phút/ngày</span>
+            </p>
+            <h1 className={`break-words ${titleClass}`}>{selected.name}</h1>
           </div>
-          {selected && (
-            <section className="mt-7 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-xl font-semibold">{selected.name}</h2>
-                  <p className="mt-1 text-sm text-slate-600">Course materials · {courseMaterials.length}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-4">
-                  <Link href={`/dashboard/materials?course=${encodeURIComponent(selected.id)}`} className={buttonClass}>
-                    Upload to this course
-                  </Link>
-                  <Link href={planHref(selected.id)} className={linkClass}>Open study plan</Link>
-                </div>
-              </div>
-              {courseMaterials.length === 0 ? (
-                <p className="mt-5 text-slate-600">
-                  Add a PDF or TXT file to ask questions, generate quizzes and build your study plan.
-                </p>
-              ) : (
-                <ul className="mt-4 divide-y divide-slate-200">
-                  {courseMaterials.map((material) => {
-                    const query = new URLSearchParams({ document: material.id, course: selected.id });
-                    return (
-                      <li key={material.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                        <div>
-                          <p className="break-all font-medium">{material.title}</p>
-                          <p className="text-sm capitalize text-slate-500">{material.status}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-4 text-sm">
-                          {material.status === "ready" && (
-                            <>
-                              <Link href={`/dashboard/chat?${query}`} className={linkClass}>Ask about this file</Link>
-                              <Link href={`/dashboard/quiz?${query}`} className={linkClass}>Create quiz</Link>
-                            </>
-                          )}
-                          <button type="button" disabled={pending} onClick={() => void assignMaterial(material, "")}
-                            className="font-medium text-slate-600 hover:underline" aria-label={`Remove ${material.title} from course`}>
-                            Remove from course
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {otherMaterials.length > 0 && (
-                <form key={selected.id} className="mt-5 flex flex-wrap items-end gap-3" onSubmit={(event) => {
-                  event.preventDefault();
-                  const id = new FormData(event.currentTarget).get("material");
-                  const material = otherMaterials.find((item) => item.id === id);
-                  if (material) void assignMaterial(material, selected.id);
-                }}>
-                  <label className="grid gap-1 text-sm font-medium">
-                    Add an existing file
-                    <select name="material" required defaultValue="" disabled={pending} className={inputClass}>
-                      <option value="" disabled>Choose a material</option>
-                      {otherMaterials.map((item) => {
-                        const owner = data.courses.find((course) => course.id === item.course_id);
-                        return <option key={item.id} value={item.id}>{item.title}{owner && ` (from ${owner.name})`}</option>;
-                      })}
-                    </select>
-                  </label>
-                  <button type="submit" disabled={pending} className={buttonClass}>Add to this course</button>
-                </form>
-              )}
-            </section>
+          {tab === "materials" && <Link href={uploadHref} className={buttonClass}>Tải tài liệu lên <span aria-hidden>↑</span></Link>}
+        </div>
+        <nav aria-label="Chi tiết môn học" className="mt-6 grid grid-cols-3 gap-1 border-t border-line pt-4 sm:flex sm:gap-2">
+          {tabs.map(({ id, label }) => (
+            <Link key={id} href={id === "quizzes" ? quizLibraryHref(selected.id) : courseHref(selected.id, id)}
+              aria-current={id === tab ? "page" : undefined}
+              className={`flex min-h-10 items-center justify-center rounded-md px-2 py-2 text-center text-xs font-semibold sm:px-4 sm:text-sm ${id === tab ? "bg-brand text-white" : "text-slate-600 hover:bg-indigo-50 hover:text-brand"}`}>
+              {label}{id === "materials" && <span className="ml-1.5 text-[11px] opacity-80">{assigned.length}</span>}
+            </Link>
+          ))}
+        </nav>
+      </header>
+
+      {feedback}
+      {tab !== "materials" ? <CoursePlan key={`${selected.id}:${refresh}`} course={selected} view={tab} focus={focus} /> : (
+        <section className="mt-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">Tài liệu đã số hóa</h2>
+              <p className="mt-1 text-sm text-slate-600">Tài liệu sẵn sàng có thể dùng để hỏi đáp hoặc tạo quiz.</p>
+            </div>
+            {assigned.some((item) => item.status === "pending" || item.status === "processing") && (
+              <button type="button" className={secondaryButton} onClick={() => setRefresh((value) => value + 1)}>Cập nhật trạng thái</button>
+            )}
+          </div>
+          {assigned.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-indigo-200 bg-white p-7 text-center">
+              <p className="font-bold">Môn này chưa có tài liệu</p>
+              <p className="mt-2 text-sm text-slate-600">Tải lên PDF hoặc TXT tối đa 20 MB, hoặc thêm tệp đã có.</p>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {assigned.map((material) => {
+                const query = new URLSearchParams({ document: material.id, course: selected.id });
+                const status = materialStatuses[material.status];
+                return (
+                  <li key={material.id} className={`flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5 ${panelClass}`}>
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-md bg-indigo-50 text-xs font-bold text-accent">{material.title.toLowerCase().endsWith(".pdf") ? "PDF" : "TỆP"}</span>
+                      <div className="min-w-0">
+                        <p className="break-words font-semibold">{material.title}</p>
+                        <span className={`mt-1 inline-block rounded px-2 py-0.5 font-label text-xs font-semibold ${status?.color ?? "bg-slate-100 text-slate-700"}`}>{status?.label ?? "Chưa rõ trạng thái"}</span>
+                        {material.status === "failed" && <p className="mt-1 text-xs text-rose-700">Tải lại PDF có văn bản hoặc thử tệp TXT.</p>}
+                      </div>
+                    </div>
+                    <div className="flex w-full flex-wrap items-center gap-3 text-sm lg:w-auto">
+                      {material.status === "ready" && (
+                        <>
+                          <Link href={`/dashboard/chat?${query}`} className={secondaryButton}>Hỏi đáp AI</Link>
+                          <Link href={`/dashboard/quiz?${query}`} className={secondaryButton}>Tạo quiz</Link>
+                        </>
+                      )}
+                      {material.status === "failed" && <Link href={uploadHref} className={secondaryButton}>Thử tải lại</Link>}
+                      <button type="button" disabled={pending} onClick={() => void assignMaterial(material, "")}
+                        className="min-h-10 px-1 text-slate-600 hover:underline" aria-label={`Gỡ ${material.title} khỏi môn`}>Gỡ khỏi môn</button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
+          {available.length > 0 && (
+            <details className={`mt-5 p-4 ${panelClass}`}>
+              <summary className="cursor-pointer font-semibold text-brand">Thêm tệp có sẵn</summary>
+              <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={(event) => {
+                event.preventDefault();
+                const id = new FormData(event.currentTarget).get("material");
+                const material = available.find((item) => item.id === id);
+                if (material) void assignMaterial(material, selected.id);
+              }}>
+                <label className="grid w-full min-w-0 gap-1 text-sm font-medium sm:max-w-md">
+                  Tài liệu
+                  <select name="material" required defaultValue="" disabled={pending} className={inputClass}>
+                    <option value="" disabled>Chọn tệp để thêm</option>
+                    {available.map((item) => {
+                      const owner = data.courses.find((course) => course.id === item.course_id);
+                      return <option key={item.id} value={item.id}>{item.title}{owner && ` (chuyển từ ${owner.name})`}</option>;
+                    })}
+                  </select>
+                </label>
+                <button type="submit" disabled={pending} className={secondaryButton}>Thêm vào môn</button>
+              </form>
+            </details>
+          )}
+        </section>
+      )}
+      <details className={`mt-6 p-4 ${panelClass}`}>
+        <summary className="cursor-pointer font-semibold text-brand">Cài đặt môn học</summary>
+        <CourseForm key={selected.id} course={selected} pending={pending} onSubmit={saveCourse} />
+      </details>
+    </>
+  );
+}
+
+function CourseForm({ course, pending, onSubmit }: { course?: Course; pending: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  return (
+    <form onSubmit={onSubmit} className="mt-5">
+      <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
+        <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
+          Tên môn học
+          <input name="name" required maxLength={100} defaultValue={course?.name} className={inputClass} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-medium">
+          Ngày thi
+          <input name="exam_date" type="date" defaultValue={course?.exam_date ?? ""} className={inputClass} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-medium">
+          Thời gian ôn mỗi ngày (phút)
+          <input name="daily_minutes" type="number" min={5} max={240} required defaultValue={course?.daily_minutes ?? 30} className={inputClass} />
+        </label>
+        <button type="submit" className={`mt-2 ${buttonClass}`}>{pending ? "Đang lưu…" : course ? "Lưu thay đổi" : "Tạo môn học"}</button>
+      </fieldset>
+    </form>
+  );
+}
+
+function normalizeCourseName(value: string) {
+  return value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+}
+
+function CourseListView({ data, today }: { data: CourseList; today: string }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const courseMaterials = new Map<string, Material[]>();
+  for (const material of data.materials) {
+    if (!material.course_id) continue;
+    const group = courseMaterials.get(material.course_id) ?? [];
+    group.push(material);
+    courseMaterials.set(material.course_id, group);
+  }
+  const normalized = normalizeCourseName(query.trim());
+  const courses = data.courses.filter((course) => {
+    const past = !!course.exam_date && course.exam_date < today;
+    return (filter === "all" || past === (filter === "past")) &&
+      normalizeCourseName(course.name).includes(normalized);
+  });
+
+  return (
+    <>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className={titleClass}>Môn học</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Quản lý tài liệu và lịch ôn thi theo từng môn.</p>
+        </div>
+        <Link href={`${coursesHref}?new=1`} className={buttonClass}><span aria-hidden>+</span> Tạo môn học</Link>
+      </header>
+      {data.courses.length === 0 ? (
+        <p className={`mt-6 p-6 text-sm text-slate-600 ${panelClass}`}>Chưa có môn học. Tạo môn đầu tiên để thêm tài liệu và bắt đầu lập lịch ôn.</p>
+      ) : (
+        <>
+          <div className={`mt-6 flex flex-wrap items-center justify-between gap-3 p-3 ${panelClass}`}>
+            <div className="flex flex-wrap gap-1" aria-label="Lọc môn học" role="group">
+              {[["all", "Tất cả"], ["active", "Đang ôn"], ["past", "Đã qua ngày thi"]].map(([value, label]) => (
+                <button key={value} type="button" aria-pressed={value === filter} onClick={() => setFilter(value)}
+                  className={`min-h-9 rounded-md px-3 py-1 text-xs font-semibold ${value === filter ? "bg-brand text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{label}</button>
+              ))}
+            </div>
+            <input className={`w-full sm:w-64 ${inputClass}`} aria-label="Tìm theo tên môn học" placeholder="Tìm theo tên môn học" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </div>
+          {courses.length === 0 && <p className="mt-6 text-sm text-slate-600">Không tìm thấy môn học.</p>}
+          <ul className="mt-4 space-y-4">
+            {courses.map((course) => {
+              const materials = courseMaterials.get(course.id) ?? [];
+              return (
+                <li key={course.id} className={`grid items-center gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-6 ${panelClass}`}>
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap gap-x-3 gap-y-1 font-label text-xs font-medium text-slate-600">
+                      <span className="rounded bg-indigo-50 px-2 py-1 text-brand">{examCountdown(course.exam_date, today)}</span>
+                      <span className="py-1">{course.daily_minutes} phút/ngày</span>
+                    </p>
+                    <h2 className="mt-2 break-words text-xl font-bold">{course.name}</h2>
+                    <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      {materials.length} tài liệu
+                      {materials.slice(0, 3).map(({ id, title }) => <span key={id} className="max-w-full break-words rounded bg-indigo-50 px-2 py-1 text-brand">{title}</span>)}
+                      {materials.length > 3 && <span>+{materials.length - 3} tệp</span>}
+                    </p>
+                  </div>
+                  <div className="grid gap-2">
+                    <p className="text-xs text-slate-600">{materials.filter(({ status }) => status === "ready").length} tệp sẵn sàng</p>
+                    <Link href={courseHref(course.id)} aria-label={`Vào học môn ${course.name}`} className={secondaryButton}>Vào học <span className="ml-2" aria-hidden>→</span></Link>
+                    <Link href={courseHref(course.id, "progress")} className={`text-xs ${linkClass}`}>Xem tiến độ</Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </>
       )}
+      <Link href="/dashboard/materials" className={`mt-6 inline-block text-sm ${linkClass}`}>Kho tài liệu</Link>
     </>
   );
 }

@@ -1,0 +1,17 @@
+*
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!next-env.d.ts
+!postcss.config.js
+!tailwind.config.js
+!src/
+!src/**
+!public/
+!public/demo/
+**/.env*
+**/*.pem
+**/*.key
+**/*.pdf
+!public/demo/phuong-phap-on-tap.pdf

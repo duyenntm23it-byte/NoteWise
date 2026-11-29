@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AuthProvider } from "@/components/auth-provider";
+import "@fontsource/be-vietnam-pro/400.css";
+import "@fontsource/be-vietnam-pro/500.css";
+import "@fontsource/be-vietnam-pro/600.css";
+import "@fontsource/be-vietnam-pro/700.css";
+import "@fontsource-variable/inter";
 import "@/styles/globals.css";
 
 export const metadata: Metadata = {
@@ -10,24 +15,24 @@ export const metadata: Metadata = {
     default: "NoteWise",
     template: "%s | NoteWise",
   },
-  description: "Organize learning materials, practice with quizzes, and track your progress.",
+  description: "Quản lý tài liệu, luyện tập với quiz và theo dõi tiến độ ôn thi.",
   openGraph: {
     siteName: "NoteWise",
     type: "website",
-    locale: "en_US",
+    locale: "vi_VN",
     title: "NoteWise",
-    description: "Organize learning materials, practice with quizzes, and track your progress.",
+    description: "Quản lý tài liệu, luyện tập với quiz và theo dõi tiến độ ôn thi.",
   },
   twitter: {
     card: "summary_large_image",
     title: "NoteWise",
-    description: "Organize learning materials, practice with quizzes, and track your progress.",
+    description: "Quản lý tài liệu, luyện tập với quiz và theo dõi tiến độ ôn thi.",
   },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="vi">
       <body>
         <AuthProvider>{children}</AuthProvider>
       </body>

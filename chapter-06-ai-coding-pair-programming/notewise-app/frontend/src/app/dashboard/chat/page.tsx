@@ -4,8 +4,8 @@ import type { Metadata } from "next";
 import { ChatWorkspace } from "@/components/chat-workspace";
 
 export const metadata: Metadata = {
-  title: "Document Q&A",
-  description: "Ask grounded questions about your NoteWise learning materials.",
+  title: "Hỏi đáp tài liệu",
+  description: "Hỏi đáp và mở trích dẫn từ tài liệu đã chọn.",
 };
 
 export default function DashboardChatPage() {
@@ -14,7 +14,7 @@ export default function DashboardChatPage() {
       fallback={
         <main className="grid min-h-96 place-items-center">
           <p className="text-sm font-medium text-slate-500" role="status">
-            Loading your chat…
+            Đang mở hỏi đáp…
           </p>
         </main>
       }

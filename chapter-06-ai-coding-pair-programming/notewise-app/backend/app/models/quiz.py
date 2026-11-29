@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 class Quiz(Base):
     __tablename__ = "quizzes"
     __table_args__ = (
-        CheckConstraint("total_questions IN (3, 5, 10)", name="ck_quizzes_total_questions"),
+        CheckConstraint("total_questions BETWEEN 1 AND 50", name="ck_quizzes_total_questions"),
         Index("ix_quizzes_user_created_at", "user_id", "created_at"),
     )
 
@@ -37,6 +37,7 @@ class Quiz(Base):
     document_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
     )
+    kind: Mapped[str] = mapped_column(String(16), server_default="legacy", nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -71,6 +72,10 @@ class QuizQuestion(Base):
     options: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     correct_answer: Mapped[int] = mapped_column(Integer, nullable=False)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    source_document_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
+    source_document_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_chunk_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     quiz: Mapped[Quiz] = relationship(back_populates="questions")

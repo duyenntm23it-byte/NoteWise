@@ -20,6 +20,7 @@ from app.schemas.quiz import (
     GeminiQuizSchema,
     GeneratedQuestion,
 )
+from app.services.quiz_import import parse_import_pages
 from app.services.quizzes import GeminiQuizGenerator, QuizExcerpt, get_quiz_generator
 from app.services.rag import AnswerProviderError
 
@@ -82,6 +83,7 @@ async def quiz_client() -> AsyncIterator[
     user_id = uuid4()
     other_user_id = uuid4()
     document_id = uuid4()
+    second_pdf_id = uuid4()
     processing_document_id = uuid4()
     empty_document_id = uuid4()
     foreign_document_id = uuid4()
@@ -107,6 +109,10 @@ async def quiz_client() -> AsyncIterator[
                         file_path="unused",
                         file_type="pdf",
                         status="ready",
+                    ),
+                    Document(
+                        id=second_pdf_id, user_id=user_id, title="Second chapter.pdf",
+                        file_path="unused", file_type="pdf", status="ready",
                     ),
                     Document(
                         id=processing_document_id,
@@ -144,7 +150,8 @@ async def quiz_client() -> AsyncIterator[
                         page_number=index + 1,
                     )
                     for index in range(15)
-                ]
+                ] + [DocumentChunk(document_id=second_pdf_id, content="Second chapter evidence",
+                                   chunk_index=0, page_number=3)]
             )
 
     async def override_db_session() -> AsyncIterator[AsyncSession]:
@@ -368,12 +375,12 @@ async def test_invalid_quiz_output_regenerates_once_then_returns_502(
 
 
 @pytest.mark.asyncio
-async def test_generate_quiz_requires_five_or_ten_questions(quiz_client) -> None:
+async def test_generate_quiz_rejects_more_than_fifty_questions(quiz_client) -> None:
     client, _, document_id, _, generator, _, _ = quiz_client
 
     response = await client.post(
         "/api/v1/quizzes/generate",
-        json={"document_id": str(document_id), "num_questions": 7},
+        json={"document_id": str(document_id), "num_questions": 51},
     )
 
     assert response.status_code == 422
@@ -431,9 +438,11 @@ async def test_get_quiz_and_quiz_list_never_return_answer_keys(quiz_client) -> N
 
     detail = await client.get(f"/api/v1/quizzes/{quiz['id']}")
     listing = await client.get("/api/v1/quizzes/")
+    latest = await client.get(f"/api/v1/quizzes/{quiz['id']}/latest-attempt")
 
     assert detail.status_code == 200
     assert listing.status_code == 200
+    assert latest.status_code == 404
     for question in detail.json()["questions"]:
         assert "correct_answer" not in question
         assert "explanation" not in question
@@ -474,7 +483,16 @@ async def test_submit_scores_correct_wrong_and_unanswered_answers(quiz_client) -
     assert result["results"][2]["selected_index"] is None
     assert result["results"][2]["is_correct"] is False
     assert result["results"][0]["source_document_title"] == "Biology notes.pdf"
+    assert result["results"][0]["source_document_id"] == str(document_id)
     assert result["results"][0]["source_page_number"] == 1
+    latest = await client.get(f"/api/v1/quizzes/{quiz['id']}/latest-attempt")
+    assert latest.status_code == 200
+    assert latest.json() == result
+
+    second = await client.post(f"/api/v1/quizzes/{quiz['id']}/submit", json={"answers": []})
+    latest = await client.get(f"/api/v1/quizzes/{quiz['id']}/latest-attempt")
+    assert latest.json() == second.json()
+    assert latest.json()["score"] == 0
 
 
 @pytest.mark.asyncio
@@ -526,6 +544,8 @@ async def test_submit_rejects_duplicate_question_ids(quiz_client) -> None:
 async def test_submit_hides_foreign_quiz(quiz_client) -> None:
     client, _, document_id, foreign_document_id, _, _, _ = quiz_client
     quiz = await create_quiz(client, document_id)
+    submitted = await client.post(f"/api/v1/quizzes/{quiz['id']}/submit", json={"answers": []})
+    assert submitted.status_code == 200
     session_dependency = app.dependency_overrides[get_db_session]
     session_generator = session_dependency()
     session = await anext(session_generator)
@@ -546,13 +566,31 @@ async def test_submit_hides_foreign_quiz(quiz_client) -> None:
         await session_generator.aclose()
 
     detail = await client.get(f"/api/v1/quizzes/{quiz['id']}")
+    latest = await client.get(f"/api/v1/quizzes/{quiz['id']}/latest-attempt")
+    deletion = await client.delete(f"/api/v1/quizzes/{quiz['id']}")
     response = await client.post(
         f"/api/v1/quizzes/{quiz['id']}/submit",
         json={"answers": []},
     )
 
     assert detail.status_code == 404
+    assert latest.status_code == 404
+    assert deletion.status_code == 404
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_saved_quiz_keeps_its_document(quiz_client) -> None:
+    client, _, document_id, _, _, _, _ = quiz_client
+    quiz = await create_quiz(client, document_id)
+    path = f"/api/v1/quizzes/{quiz['id']}"
+    assert (await client.post(f"{path}/submit", json={"answers": []})).status_code == 200
+    assert (await client.delete(path)).status_code == 204
+    assert (await client.get(path)).status_code == 404
+    assert (await client.get(f"{path}/latest-attempt")).status_code == 404
+    assert (await client.delete(path)).status_code == 404
+    documents = await client.get("/api/v1/materials/")
+    assert any(item["id"] == str(document_id) for item in documents.json())
 
 
 @pytest.mark.asyncio
@@ -578,3 +616,69 @@ def test_gemini_response_schema_has_no_unsupported_keywords() -> None:
 def test_gemini_schema_matches_strict_schema_fields() -> None:
     # Hai schema phải luôn có cùng các trường, tránh lệch khi sửa một bên
     assert set(GeminiQuestionSchema.model_fields) == set(GeneratedQuestion.model_fields)
+
+@pytest.mark.asyncio
+async def test_fifty_question_exam_and_import_are_player_safe(quiz_client) -> None:
+    client, _, document_id, _, _, _, _ = quiz_client
+    response = await client.post("/api/v1/quizzes/generate", json={
+        "document_ids": [str(document_id)], "num_questions": 50,
+    })
+    assert response.status_code == 201, response.text
+    exam = response.json()
+    assert len(exam["questions"]) == 50
+    assert not any("correct_answer" in item for item in exam["questions"])
+    score = await client.post(f"/api/v1/quizzes/{exam['id']}/submit", json={
+        "answers": [{"question_id": item["id"], "selected_index": 0}
+                    for item in exam["questions"]],
+    })
+    assert score.status_code == 200, score.text
+    assert score.json()["score"] == 50
+
+    draft = parse_import_pages([
+        (1, "Câu 1. Câu hỏi mẫu?\nA. Một\nB. Hai\nC. Ba\nD. Bốn"),
+        (2, "Đáp án\n1.B"),
+    ])
+    assert draft.detected == 1 and draft.skipped == 0
+    assert draft.questions[0].correct_answer == 1
+    assert draft.questions[0].source_page_number == 1
+    imported = await client.post("/api/v1/quizzes/import", json={
+        "document_id": str(document_id),
+        "questions": [item.model_dump() for item in draft.questions],
+    })
+    assert imported.status_code == 201, imported.text
+    quiz = imported.json()
+    assert "correct_answer" not in quiz["questions"][0]
+    score = await client.post(f"/api/v1/quizzes/{quiz['id']}/submit", json={
+        "answers": [{"question_id": quiz["questions"][0]["id"], "selected_index": 1}],
+    })
+    assert score.json()["score"] == 1
+    assert score.json()["results"][0]["source_page_number"] == 1
+
+@pytest.mark.asyncio
+async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
+    client, _, first, _, _, _, _ = quiz_client
+    materials = (await client.get("/api/v1/courses/")).json()["materials"]
+    second = next(item["id"] for item in materials if item["title"] == "Second chapter.pdf")
+    ids = [str(first), second]
+    request = {"document_ids": ids, "num_questions": 5}
+    rejected = await client.post("/api/v1/quizzes/generate", json=request)
+    assert rejected.status_code == 422
+    course_id = (await client.post("/api/v1/courses/", json={"name": "Biology"})).json()["id"]
+    for doc_id in ids:
+        assigned = await client.put(f"/api/v1/courses/{course_id}/materials/{doc_id}")
+        assert assigned.status_code == 200
+
+    class MultiGenerator(FakeQuizGenerator):
+        async def generate(self, context, num_questions):
+            result = await super().generate(context, num_questions)
+            result["questions"][-1]["source_excerpt"] = context[-1].excerpt_number
+            return result
+
+    app.dependency_overrides[get_quiz_generator] = lambda: MultiGenerator()
+    reply = await client.post("/api/v1/quizzes/generate", json=request)
+    assert reply.status_code == 201, reply.text
+    result = await client.post(f"/api/v1/quizzes/{reply.json()['id']}/submit", json={"answers": []})
+    assert result.status_code == 200
+    assert {item["source_document_title"] for item in result.json()["results"]} == {
+        "Biology notes.pdf", "Second chapter.pdf",
+    }
