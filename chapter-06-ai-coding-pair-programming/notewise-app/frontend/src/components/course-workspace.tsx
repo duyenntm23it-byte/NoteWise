@@ -66,8 +66,30 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
       } else {
         router.push(courseHref(course.id));
       }
-    } catch {
-      setError("Không thể lưu môn học. Hãy kiểm tra thông tin và thử lại.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Không thể lưu môn học.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function removeCourse(course: Course) {
+    if (pending || !window.confirm(
+      `Xóa môn “${course.name}”? Tài liệu, bộ đề và điểm đã lưu sẽ được giữ trong kho chung.`,
+    )) return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await studyRequest(`/${course.id}`, { method: "DELETE" });
+      setData((current) => current && {
+        courses: current.courses.filter(({ id }) => id !== course.id),
+        materials: current.materials.map((item) => item.course_id === course.id
+          ? { ...item, course_id: null } : item),
+      });
+      setNotice(`Đã xóa môn “${course.name}”.`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Không thể xóa môn học.");
     } finally {
       setPending(false);
     }
@@ -131,7 +153,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
           <CourseForm pending={pending} onSubmit={saveCourse} />
         </section>
       </>
-    ) : <CourseListView data={data} today={today} />;
+    ) : <>{feedback}<CourseListView data={data} today={today} pending={pending} onRemove={removeCourse} /></>;
   }
 
   const assigned = data.materials.filter(({ course_id }) => course_id === selected.id);
@@ -273,7 +295,9 @@ function normalizeCourseName(value: string) {
   return value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
 }
 
-function CourseListView({ data, today }: { data: CourseList; today: string }) {
+function CourseListView({ data, today, pending, onRemove }: {
+  data: CourseList; today: string; pending: boolean; onRemove: (course: Course) => Promise<void>;
+}) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const courseMaterials = new Map<string, Material[]>();
@@ -326,6 +350,7 @@ function CourseListView({ data, today }: { data: CourseList; today: string }) {
                     <h2 className="mt-2 break-words text-xl font-bold">{course.name}</h2>
                     <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                       {materials.length} tài liệu
+                      {course.quiz_count !== undefined && <span>· {course.quiz_count} bộ đề</span>}
                       {materials.slice(0, 3).map(({ id, title }) => <span key={id} className="max-w-full break-words rounded bg-indigo-50 px-2 py-1 text-brand">{title}</span>)}
                       {materials.length > 3 && <span>+{materials.length - 3} tệp</span>}
                     </p>
@@ -334,6 +359,8 @@ function CourseListView({ data, today }: { data: CourseList; today: string }) {
                     <p className="text-xs text-slate-600">{materials.filter(({ status }) => status === "ready").length} tệp sẵn sàng</p>
                     <Link href={courseHref(course.id)} aria-label={`Vào học môn ${course.name}`} className={secondaryButton}>Vào học <span className="ml-2" aria-hidden>→</span></Link>
                     <Link href={courseHref(course.id, "progress")} className={`text-xs ${linkClass}`}>Xem tiến độ</Link>
+                    <button type="button" className="min-h-9 text-left text-xs font-semibold text-rose-700 hover:underline disabled:opacity-50"
+                      disabled={pending} onClick={() => void onRemove(course)}>Xóa môn</button>
                   </div>
                 </li>
               );

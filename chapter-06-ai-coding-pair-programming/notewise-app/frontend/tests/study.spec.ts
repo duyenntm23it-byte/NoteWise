@@ -2,6 +2,35 @@ import { expect, test } from "@playwright/test";
 
 import { authMeResponse, mockApi, notFoundResponse } from "./api-mocks";
 
+test("deletes only the confirmed course card", async ({ page }) => {
+  const course = { name: "AI4LIFE", exam_date: null, daily_minutes: 30 };
+  let deletes = 0;
+  await mockApi(page, (url, method) => {
+    if (url.pathname === "/api/v1/auth/me") return authMeResponse();
+    if (url.pathname === "/api/v1/courses/") return { status: 200, body: {
+      courses: [{ ...course, id: "with-quiz", quiz_count: 1 }, { ...course, id: "empty", quiz_count: 0 }],
+      materials: [],
+    } };
+    if (url.pathname === "/api/v1/courses/empty" && method === "DELETE") {
+      deletes += 1;
+      return { status: 204 };
+    }
+    return notFoundResponse();
+  });
+  await page.goto("/dashboard/courses");
+  const emptyCard = page.getByRole("listitem").filter({ hasText: "0 bộ đề" });
+  const remove = emptyCard.getByRole("button", { name: "Xóa môn" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  await expect(emptyCard).toBeVisible();
+  expect(deletes).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await expect(emptyCard).toHaveCount(0);
+  await expect(page.getByText("· 1 bộ đề", { exact: true })).toBeVisible();
+  expect(deletes).toBe(1);
+});
+
 test("course upload returns to that course and opens a quiz for the uploaded file", async ({ page }) => {
   const courses = [
     { id: "first", name: "Biology", exam_date: null, daily_minutes: 10 },

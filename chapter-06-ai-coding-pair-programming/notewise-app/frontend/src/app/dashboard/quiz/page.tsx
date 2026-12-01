@@ -31,6 +31,7 @@ export default async function DashboardQuizPage({ searchParams }: {
   const resultId = typeof params.result === "string" ? params.result : undefined;
   const initialQuiz = resultId ? { id: resultId, mode: "result" as const }
     : reviewId ? { id: reviewId, mode: "review" as const } : undefined;
-  return <QuizWorkspace key={initialQuiz && `${initialQuiz.mode}:${initialQuiz.id}`} initialQuiz={initialQuiz}
-    practice={practice} documentId={documentId} courseId={courseId} />;
+  const create = params.new === "1" && !initialQuiz && !practice;
+  return <QuizWorkspace key={initialQuiz && `${initialQuiz.mode}:${initialQuiz.id}`}
+    initialQuiz={initialQuiz} initialCreate={create} practice={practice} documentId={documentId} courseId={courseId} />;
 }

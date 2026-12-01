@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -41,7 +42,7 @@ def generated_quiz(
                 ),
                 "correct_answer": correct_answer,
                 "explanation": f"Explanation {index + 1}.",
-                "source_excerpt": source_excerpt,
+                "citations": [{"excerpt_number": source_excerpt, "quote": "evidence"}],
             }
             for index in range(count)
         ]
@@ -76,6 +77,13 @@ async def quiz_client() -> AsyncIterator[
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def enable_foreign_keys(connection, _) -> None:
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
@@ -100,6 +108,7 @@ async def quiz_client() -> AsyncIterator[
                     ),
                 ]
             )
+            await session.flush()
             session.add_all(
                 [
                     Document(
@@ -336,6 +345,10 @@ async def test_generate_quiz_rejects_empty_document_without_calling_generator(qu
         generated_quiz(correct_answer=4),
         generated_quiz(count=4),
         generated_quiz(source_excerpt=99),
+        {"questions": [
+            {**question, "citations": [{"excerpt_number": 1, "quote": "Invented text"}]}
+            for question in generated_quiz()["questions"]
+        ]},
         generated_quiz(options=["Same", "Same", "Other", "Last"]),
         {
             "questions": [
@@ -344,14 +357,14 @@ async def test_generate_quiz_rejects_empty_document_without_calling_generator(qu
                     "options": ["A", "B", "C", "D"],
                     "correct_answer": 0,
                     "explanation": "Reason",
-                    "source_excerpt": 1,
+                    "citations": [{"excerpt_number": 1, "quote": "evidence"}],
                 },
                 {
                     "question_text": " repeated? ",
                     "options": ["E", "F", "G", "H"],
                     "correct_answer": 0,
                     "explanation": "Reason",
-                    "source_excerpt": 1,
+                    "citations": [{"excerpt_number": 1, "quote": "evidence"}],
                 },
                 *generated_quiz(count=3)["questions"],
             ]
@@ -617,6 +630,37 @@ def test_gemini_schema_matches_strict_schema_fields() -> None:
     # Hai schema phải luôn có cùng các trường, tránh lệch khi sửa một bên
     assert set(GeminiQuestionSchema.model_fields) == set(GeneratedQuestion.model_fields)
 
+
+def test_import_reads_inline_answer_without_appending_it_to_option_d() -> None:
+    preview = parse_import_pages([
+        (3, "Câu 12. “Nói đi đôi với làm” thể hiện nguyên tắc nào?\n"
+            "A. Thống nhất lời nói và việc làm.\nB. Ưu tiên lời nói hơn kết quả.\n"
+            "C. Đánh giá qua khẩu hiệu.\nD. Không cần tự rèn luyện.\n"
+            "Đáp án: A\nGiải thích: A. Lời nói đi cùng hành động.\n"
+            "Câu 13. Câu tiếp theo?\nA. Một\nB. Hai\nC. Ba\nD. Bốn"),
+        (4, "Bảng đáp án\n13. C"),
+    ])
+
+    assert preview.detected == 2 and preview.skipped == 0
+    first, second = preview.questions
+    assert first.options[3] == "Không cần tự rèn luyện."
+    assert first.correct_answer == 0
+    assert first.source_page_number == 3
+    assert second.correct_answer == 2
+
+
+def test_import_does_not_count_numbered_headings_toward_question_limit() -> None:
+    exam = "\n".join(
+        f"Câu {number}. Câu hỏi {number}?\nA. Một\nB. Hai\nC. Ba\nD. Bốn"
+        for number in range(1, 51)
+    )
+    preview = parse_import_pages([(1, f"1. Hướng dẫn làm bài\n{exam}")])
+
+    assert preview.detected == 51
+    assert preview.skipped == 1
+    assert len(preview.questions) == 50
+
+
 @pytest.mark.asyncio
 async def test_fifty_question_exam_and_import_are_player_safe(quiz_client) -> None:
     client, _, document_id, _, _, _, _ = quiz_client
@@ -655,6 +699,60 @@ async def test_fifty_question_exam_and_import_are_player_safe(quiz_client) -> No
     assert score.json()["results"][0]["source_page_number"] == 1
 
 @pytest.mark.asyncio
+async def test_assign_quiz_after_submission_keeps_attempt_and_other_quizzes(quiz_client) -> None:
+    client, _, document_id, _, _, _, _ = quiz_client
+    course = await client.post("/api/v1/courses/", json={"name": "Kinh tế chính trị"})
+    course_id = course.json()["id"]
+    duplicate = await client.post("/api/v1/courses/", json={"name": " KINH TẾ CHÍNH TRỊ "})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "Môn học đã tồn tại."
+    assigned = await client.put(f"/api/v1/courses/{course_id}/materials/{document_id}")
+    assert assigned.status_code == 200
+    source = {"document_ids": [str(document_id)], "num_questions": 5}
+    first = await client.post("/api/v1/quizzes/generate", json={**source, "course_id": None})
+    second = await client.post("/api/v1/quizzes/generate", json=source)
+    assert first.status_code == second.status_code == 201
+    quiz_id, other_id = first.json()["id"], second.json()["id"]
+    listing = {item["id"]: item for item in (await client.get("/api/v1/quizzes/")).json()}
+    assert listing[quiz_id]["course_id"] is None
+    assert listing[other_id]["course_id"] == course_id
+    submitted = await client.post(f"/api/v1/quizzes/{quiz_id}/submit", json={"answers": []})
+    assert submitted.status_code == 200
+    assert (await client.put(f"/api/v1/quizzes/{quiz_id}/course", json={
+        "course_id": str(uuid4()),
+    })).status_code == 404
+    assert (await client.put(f"/api/v1/quizzes/{quiz_id}/course", json={
+        "course_id": course_id,
+    })).status_code == 204
+    latest = await client.get(f"/api/v1/quizzes/{quiz_id}/latest-attempt")
+    assert latest.json() == submitted.json()
+    listing = {item["id"]: item for item in (await client.get("/api/v1/quizzes/")).json()}
+    assert listing[quiz_id]["course_id"] == listing[other_id]["course_id"] == course_id
+    assert listing[quiz_id]["latest_score"] == 0
+    draft = parse_import_pages([
+        (1, "Câu 1. Câu hỏi mẫu?\nA. Một\nB. Hai\nC. Ba\nD. Bốn\nĐáp án\n1.B"),
+    ])
+    imported = await client.post("/api/v1/quizzes/import", json={
+        "document_id": str(document_id),
+        "course_id": None,
+        "questions": [item.model_dump() for item in draft.questions],
+    })
+    assert imported.status_code == 201, imported.text
+    listing = {item["id"]: item for item in (await client.get("/api/v1/quizzes/")).json()}
+    assert listing[imported.json()["id"]]["course_id"] is None
+    assert (await client.get("/api/v1/courses/")).json()["courses"][0]["quiz_count"] == 2
+    assert (await client.delete(f"/api/v1/courses/{course_id}")).status_code == 204
+    assert (await client.delete(f"/api/v1/courses/{course_id}")).status_code == 404
+    listing = {item["id"]: item for item in (await client.get("/api/v1/quizzes/")).json()}
+    assert listing[quiz_id]["course_id"] is None
+    assert listing[other_id]["course_id"] is None
+    materials = (await client.get("/api/v1/courses/")).json()["materials"]
+    assert next(item for item in materials if item["id"] == str(document_id))["course_id"] is None
+    after_delete = await client.get(f"/api/v1/quizzes/{quiz_id}/latest-attempt")
+    assert after_delete.json() == submitted.json()
+
+
+@pytest.mark.asyncio
 async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
     client, _, first, _, _, _, _ = quiz_client
     materials = (await client.get("/api/v1/courses/")).json()["materials"]
@@ -671,7 +769,12 @@ async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
     class MultiGenerator(FakeQuizGenerator):
         async def generate(self, context, num_questions):
             result = await super().generate(context, num_questions)
-            result["questions"][-1]["source_excerpt"] = context[-1].excerpt_number
+            second_citation = {
+                "excerpt_number": context[-1].excerpt_number,
+                "quote": "Second chapter evidence",
+            }
+            result["questions"][0]["citations"].append(second_citation)
+            result["questions"][-1]["citations"] = [second_citation]
             return result
 
     app.dependency_overrides[get_quiz_generator] = lambda: MultiGenerator()
@@ -679,6 +782,11 @@ async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
     assert reply.status_code == 201, reply.text
     result = await client.post(f"/api/v1/quizzes/{reply.json()['id']}/submit", json={"answers": []})
     assert result.status_code == 200
+    citations = result.json()["results"][0]["citations"]
+    assert [citation["quote"] for citation in citations] == ["evidence", "Second chapter evidence"]
+    assert [citation["page_number"] for citation in citations] == [1, 3]
+    latest = await client.get(f"/api/v1/quizzes/{reply.json()['id']}/latest-attempt")
+    assert latest.json()["results"][0]["citations"] == citations
     assert {item["source_document_title"] for item in result.json()["results"]} == {
         "Biology notes.pdf", "Second chapter.pdf",
     }

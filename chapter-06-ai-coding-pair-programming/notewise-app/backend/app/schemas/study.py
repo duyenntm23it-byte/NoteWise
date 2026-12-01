@@ -15,6 +15,7 @@ class CourseRead(CourseWrite):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    quiz_count: int = 0
 
 
 class StudyMaterial(BaseModel):

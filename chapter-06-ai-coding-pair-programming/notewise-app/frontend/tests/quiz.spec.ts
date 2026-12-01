@@ -59,11 +59,15 @@ const quizAttempt = {
     selected_index: [0, 1, null, null, null][index],
     correct_answer: 0,
     is_correct: index === 0,
-    explanation: `Explanation for question ${index + 1}.`,
+    explanation: index === 1 ? "Theo câu 33 trong đề gốc." : `Explanation for question ${index + 1}.`,
     source_document_title: "Biology notes.pdf",
-    source_document_id: index === 0 ? documentId : null,
+    source_document_id: index < 2 ? documentId : null,
     source_chunk_index: [0, 1, 2, null, null][index],
-    source_page_number: [4, null, null, null, null][index],
+    source_page_number: [4, 4, null, null, null][index],
+    citations: index === 0 ? [
+      { document_title: "Biology notes.pdf", page_number: 4, chunk_index: 0, quote: "First supporting sentence." },
+      { document_title: "Biology notes.pdf", page_number: 7, chunk_index: 4, quote: "Second supporting sentence." },
+    ] : [],
   })),
 };
 
@@ -86,7 +90,10 @@ function quizApi(submitResponse: MockResponse = { status: 200, body: quizAttempt
     }
     if (url.pathname === `/api/v1/materials/${documentId}/source`) {
       expect(url.searchParams.get("page_number")).toBe("4");
-      return { status: 200, body: ["Source excerpt from page four."] };
+      return { status: 200, body: [
+        "Câu 32. Nội dung trước.\nCâu 33. Câu được dẫn.\nA. Lựa chọn thứ nhất\nB. Lựa chọn thứ hai",
+        "A. Lựa chọn thứ nhất\nB. Lựa chọn thứ hai\nC. Lựa chọn thứ ba\nD. Lựa chọn thứ tư\nCâu 34. Nội dung sau.\nCâu 35. Nội dung khác.",
+      ] };
     }
     if (url.pathname === `/api/v1/quizzes/${quizId}/submit` && method === "POST") {
       return submitResponse;
@@ -137,8 +144,21 @@ test("lists quizzes, navigates questions, submits and reviews the result", async
   await expect(page.getByText("Đáp án đúng").first()).toBeVisible();
   await expect(page.getByText("Explanation for question 1.")).toBeVisible();
   await expect(page.getByText("Nguồn ·").first()).toBeVisible();
-  await page.getByRole("button", { name: "Xem nguồn · Trang 4" }).click();
-  await expect(page.getByText("Source excerpt from page four.")).toBeVisible();
+  await page.locator("summary").getByText("Xem nguồn", { exact: true }).click();
+  for (const [number, quote] of [[4, "First supporting sentence."], [7, "Second supporting sentence."]]) {
+    const citation = page.getByRole("listitem").filter({ hasText: String(quote) });
+    await expect(citation.locator("strong")).toHaveText(`Trang ${number}`);
+    await expect(citation.locator("blockquote")).toHaveText(`“${quote}”`);
+  }
+  await page.getByText("Ẩn nguồn", { exact: true }).click();
+  await expect(page.getByText("First supporting sentence.", { exact: false })).toBeHidden();
+  await page.getByRole("button", { name: "Xem nguồn", exact: true }).click();
+  await expect(page.getByText(/Câu 33\. Câu được dẫn/)).toHaveText(
+    "Câu 33. Câu được dẫn. A. Lựa chọn thứ nhất B. Lựa chọn thứ hai C. Lựa chọn thứ ba D. Lựa chọn thứ tư",
+  );
+  await expect(page.getByText(/Nội dung trước|Nội dung sau|Nội dung khác/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Ẩn nguồn", exact: true }).click();
+  await expect(page.getByText(/Câu 33\. Câu được dẫn/)).toBeHidden();
   await expect(page.getByText(/Đoạn 3/)).toBeVisible();
   await expect(page.getByText("Chưa trả lời").first()).toBeVisible();
 });
@@ -171,6 +191,60 @@ test("shows a friendly message when quiz submission returns 502", async ({ page 
       exact: true,
     }),
   ).toBeVisible();
+});
+
+test("flags unanswered questions while keeping scoring and review independent", async ({ page }) => {
+  const selected = [0, 1, 0, null, 0];
+  const attempt = {
+    ...quizAttempt,
+    score: 3,
+    results: quizAttempt.results.map((result, index) => ({
+      ...result,
+      selected_index: selected[index],
+      is_correct: selected[index] === result.correct_answer,
+    })),
+  };
+  await openQuizPage(page, quizApi({ status: 200, body: attempt }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startQuiz(page);
+
+  const flag = page.getByRole("button", { name: "Gắn cờ câu này" });
+  const fourth = page.getByRole("button", { name: "Đến câu 4" });
+  await page.getByText("Option 1A", { exact: true }).click();
+  await flag.click();
+  const first = page.getByRole("button", { name: "Đến câu 1" });
+  await expect(first).toHaveAccessibleDescription("Đã trả lời, đã gắn cờ");
+  await expect(first).toHaveClass(/bg-green-100/);
+  await page.getByRole("button", { name: "Đến câu 2" }).click();
+  await page.getByText("Option 2B", { exact: true }).click();
+  await page.getByRole("button", { name: "Đến câu 3" }).click();
+  await page.getByText("Option 3A", { exact: true }).click();
+  await fourth.click();
+  await flag.click();
+  await expect(fourth).toHaveAccessibleDescription("Chưa trả lời, đã gắn cờ");
+  await expect(fourth.locator("svg")).toBeVisible();
+  await page.getByRole("button", { name: "Đến câu 5" }).click();
+  await page.getByText("Option 5A", { exact: true }).click();
+  await fourth.click();
+  await expect(page.getByRole("heading", { name: "Question 4?" })).toBeVisible();
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(flag).toHaveAttribute("aria-pressed", "true");
+  await flag.click();
+  await expect(fourth.locator("svg")).toHaveCount(0);
+  await flag.click();
+  await expect(fourth).toHaveAccessibleDescription("Chưa trả lời, đã gắn cờ");
+  const submission = page.waitForRequest((request) => request.url().endsWith("/submit"));
+  await submitFromLastQuestion(page);
+  expect((await submission).postDataJSON()).toEqual({
+    answers: questions.map(({ id }, index) => ({ question_id: id, selected_index: selected[index] })),
+  });
+  await expect(page.getByText("3 / 5", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Làm lại câu sai" }).click();
+  await expect(page.getByRole("heading", { name: "Question 2?" })).toBeVisible();
+  await page.getByRole("button", { name: "Đến câu 2" }).click();
+  await expect(page.getByRole("heading", { name: "Question 4?" })).toBeVisible();
+  await expect(flag).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Đến câu 3" })).toHaveCount(0);
 });
 
 test("disables quiz submission while the request is in flight", async ({ page }) => {
@@ -267,6 +341,9 @@ test("Hôm nay opens the exact missed questions from a saved deck on mobile", as
 
 test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
   await openQuizPage(page, async (url, method) => {
+    if (url.pathname === "/api/v1/courses/" && method === "POST") return { status: 201, body: {
+      id: "new-course", name: "Kinh tế chính trị", exam_date: null, daily_minutes: 30,
+    } };
     if (url.pathname.endsWith("/import/preview")) return { status: 200, body: {
       detected: 1, skipped: 0,
       questions: [{ question_text: "Câu thử?", options: ["A1", "B1", "C1", "D1"], correct_answer: null, source_page_number: 2 }],
@@ -275,12 +352,102 @@ test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
     return quizApi()(url, method);
   });
   await page.getByRole("button", { name: "Nhập đề có sẵn" }).click();
+  await page.getByLabel("Tên môn mới").fill("Kinh tế chính trị");
+  await page.getByRole("button", { name: "Tạo môn mới" }).click();
+  await expect(page.getByLabel("Môn học (tùy chọn)")).toHaveValue("new-course");
   await page.getByRole("button", { name: "Xem trước đề" }).click();
   await page.getByLabel("Đáp án đúng").selectOption("2");
   const saving = page.waitForRequest((request) => request.url().endsWith("/quizzes/import"));
   await page.getByRole("button", { name: "Lưu đề và làm bài" }).click();
-  expect((await saving).postDataJSON().questions[0]).toMatchObject({ correct_answer: 2, source_page_number: 2 });
+  expect((await saving).postDataJSON()).toMatchObject({
+    course_id: "new-course", questions: [{ correct_answer: 2, source_page_number: 2 }],
+  });
   await expect(page.getByRole("heading", { name: "Question 1?" })).toBeVisible();
+});
+
+test("imports an unassigned deck and moves it without losing the scored attempt", async ({ page }) => {
+  const course = { id: "political-economy", name: "Kinh tế chính trị", exam_date: null, daily_minutes: 30 };
+  let created = false;
+  let submitted = false;
+  let assigned = false;
+  let courseCreated = false;
+  await mockApi(page, (url, method) => {
+    if (url.pathname === "/api/v1/courses/") {
+      if (method === "POST") {
+        courseCreated = true;
+        return { status: 201, body: course };
+      }
+      return { status: 200, body: { courses: courseCreated ? [course] : [], materials: [] } };
+    }
+    if (url.pathname.endsWith("/quizzes/import/preview")) return { status: 200, body: {
+      detected: 1, skipped: 0,
+      questions: [{ question_text: "Câu thử?", options: ["A1", "B1", "C1", "D1"], correct_answer: 0 }],
+    } };
+    if (url.pathname.endsWith("/quizzes/import")) {
+      created = true;
+      return { status: 201, body: quizDetail };
+    }
+    if (url.pathname.endsWith("/submit")) submitted = true;
+    if (url.pathname.endsWith(`/${quizId}/course`) && method === "PUT") {
+      assigned = true;
+      return { status: 204 };
+    }
+    if (url.pathname === "/api/v1/quizzes/") {
+      return { status: 200, body: created ? [{
+        ...quizSummaries[0], latest_score: submitted ? 1 : null,
+        course_id: assigned ? course.id : null, course_name: assigned ? course.name : null,
+      }] : [] };
+    }
+    return quizApi()(url, method);
+  });
+  await page.goto("/dashboard/quiz?new=1");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Nhập đề có sẵn" }).click();
+  await expect(dialog.getByLabel("Môn học (tùy chọn)")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Xem trước đề" }).click();
+  const imported = page.waitForRequest((request) => request.url().endsWith("/quizzes/import"));
+  await dialog.getByRole("button", { name: "Lưu đề và làm bài" }).click();
+  expect((await imported).postDataJSON()).toMatchObject({ course_id: null });
+  await submitFromLastQuestion(page);
+  await expect(page.getByText("1 / 5", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Về kho đề" }).click();
+  await expect(page).toHaveURL(/\/dashboard\/quiz$/);
+  await expect(page.getByRole("heading", { name: "Chưa gắn môn" })).toBeVisible();
+  await page.getByRole("button", { name: "Gắn vào môn" }).click();
+  await page.getByLabel("Tên môn mới").fill(course.name);
+  await page.getByRole("button", { name: "Tạo môn mới" }).click();
+  await expect(page.getByLabel("Môn của bộ đề")).toHaveValue(course.id);
+  const moved = page.waitForRequest((request) => request.url().endsWith(`/${quizId}/course`));
+  await page.getByRole("button", { name: "Lưu môn" }).click();
+  expect((await moved).postDataJSON()).toEqual({ course_id: course.id });
+  await expect(page.getByRole("heading", { name: course.name })).toBeVisible();
+  await expect(page.getByText("Gần nhất · 1/5")).toBeVisible();
+  await page.getByRole("button", { name: "Ôn 4 câu sai" }).click();
+  await expect(page.getByText("Ôn lại câu sai", { exact: true })).toBeVisible();
+});
+
+test("offers one filter for matching course names and shows decks from each course ID", async ({ page }) => {
+  await openQuizPage(page, (url, method) => {
+    if (url.pathname === "/api/v1/courses/") {
+      return { status: 200, body: { courses: [{ id: "empty-copy", name: "AI4LIFE" }], materials: [] } };
+    }
+    if (url.pathname === "/api/v1/quizzes/") {
+      return { status: 200, body: [
+        { ...quizSummaries[0], course_id: "ai4life", course_name: "AI4LIFE" },
+        { ...quizSummaries[0], id: "duplicate", title: "Bộ đề AI khác",
+          course_id: "another-id", course_name: "AI4LIFE" },
+        { ...quizSummaries[0], id: "unassigned", title: "Đề chưa phân môn", course_id: null, course_name: null },
+      ] };
+    }
+    return quizApi()(url, method);
+  });
+  const filter = page.getByLabel("Lọc theo môn");
+  await expect(filter.getByRole("option", { name: "AI4LIFE", exact: true })).toHaveCount(1);
+  await filter.selectOption({ label: "AI4LIFE" });
+  await expect(page.getByRole("heading", { name: "AI4LIFE" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: quizDetail.title })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bộ đề AI khác" })).toBeVisible();
+  await expect(page.getByText("Đề chưa phân môn")).toHaveCount(0);
 });
 
 test("deletes a saved deck only after confirmation", async ({ page }) => {

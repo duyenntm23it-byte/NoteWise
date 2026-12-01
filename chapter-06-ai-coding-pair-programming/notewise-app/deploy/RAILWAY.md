@@ -71,7 +71,7 @@ khi chạy. Nhập thông tin mới ngay trong phần Variables của Railway.
    python -m alembic current
    ```
 
-   Kiểm tra kết quả là `0007_quiz_exams (head)`. Trên `pgvector`, kiểm tra
+   Kiểm tra kết quả là `0009_quiz_courses (head)`. Trên `pgvector`, kiểm tra
    `SELECT extversion FROM pg_extension WHERE extname = 'vector';` và xác nhận
    dữ liệu người dùng trống trước lần thử đầu tiên.
 
@@ -84,6 +84,19 @@ khi chạy. Nhập thông tin mới ngay trong phần Variables của Railway.
 
 [Triển khai thư mục bằng CLI](https://docs.railway.com/cli/up) ·
 [SSH vào dịch vụ](https://docs.railway.com/cli/ssh)
+
+## Cập nhật dự án đã có dữ liệu
+
+- Giữ nguyên dịch vụ PostgreSQL và hai volume hiện tại. Kiểm tra bản sao lưu
+  trước khi nâng cấp schema. Với bản ở `0007_quiz_exams`, lần cập nhật này
+  thêm cột trích dẫn và gắn các bộ đề cũ vào môn của tài liệu nguồn khi có.
+- Người phát triển có thể cấu hình `python -m alembic upgrade head` làm
+  Pre-Deploy Command của `api`. Lệnh dùng PostgreSQL qua mạng nội bộ và
+  chỉ cập nhật schema, nên không cần mount volume PDF trong bước pre-deploy.
+  Sau khi triển khai API, kiểm tra `alembic current` rồi triển khai bản web.
+- Kiểm tra mở lại bộ đề, điểm và PDF cũ trước khi thử một lượt tạo đề mới.
+
+[Railway Pre-Deploy Command](https://docs.railway.com/deployments/pre-deploy-command)
 
 ## Xác nhận online trước khi bàn giao link
 

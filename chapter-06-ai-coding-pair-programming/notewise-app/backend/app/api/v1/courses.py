@@ -1,15 +1,17 @@
 from datetime import UTC, datetime
 from typing import Annotated
+from unicodedata import normalize
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import get_current_user
 from app.core.db import get_db_session
 from app.models.course import Course
 from app.models.document import Document
+from app.models.quiz import Quiz
 from app.models.user import User
 from app.schemas.study import CourseList, CourseRead, CourseWrite, StudyMaterial, StudyPlan
 from app.services.study import build_study_plan, get_owned_course, get_study_topics
@@ -19,10 +21,31 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 
 
+async def check_course_name(
+    session: AsyncSession, user_id: UUID, name: str, *, excluding: UUID | None = None,
+) -> None:
+    # Serialize course creation and renaming for the same account.
+    await session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    courses = await session.execute(select(Course.id, Course.name).where(Course.user_id == user_id))
+    key = normalize("NFC", name.strip()).casefold()
+    if any(
+        course_id != excluding and normalize("NFC", existing.strip()).casefold() == key
+        for course_id, existing in courses
+    ):
+        raise HTTPException(status_code=409, detail="Môn học đã tồn tại.")
+
+
 @router.get("/", response_model=CourseList)
 async def list_courses(current_user: CurrentUser, session: Session) -> CourseList:
-    courses = await session.scalars(
-        select(Course).where(Course.user_id == current_user.id).order_by(Course.name, Course.id)
+    quiz_count = (
+        select(func.count(Quiz.id))
+        .where(Quiz.course_id == Course.id, Quiz.user_id == current_user.id)
+        .scalar_subquery()
+    )
+    courses = await session.execute(
+        select(Course, quiz_count)
+        .where(Course.user_id == current_user.id)
+        .order_by(Course.name, Course.id)
     )
     materials = await session.scalars(
         select(Document)
@@ -30,7 +53,10 @@ async def list_courses(current_user: CurrentUser, session: Session) -> CourseLis
         .order_by(Document.title, Document.id)
     )
     return CourseList(
-        courses=[CourseRead.model_validate(course) for course in courses],
+        courses=[
+            CourseRead.model_validate(course).model_copy(update={"quiz_count": count})
+            for course, count in courses
+        ],
         materials=[StudyMaterial.model_validate(material) for material in materials],
     )
 
@@ -40,6 +66,7 @@ async def create_course(
     payload: CourseWrite, current_user: CurrentUser, session: Session
 ) -> CourseRead:
     async with session.begin():
+        await check_course_name(session, current_user.id, payload.name)
         course = Course(user_id=current_user.id, **payload.model_dump())
         session.add(course)
         await session.flush()
@@ -54,10 +81,25 @@ async def update_course(
         course = await get_owned_course(session, current_user.id, course_id, lock=True)
         if course is None:
             raise HTTPException(status_code=404, detail="Course not found.")
+        if normalize("NFC", course.name).casefold() != normalize("NFC", payload.name).casefold():
+            await check_course_name(session, current_user.id, payload.name, excluding=course_id)
         course.name = payload.name
         course.exam_date = payload.exam_date
         course.daily_minutes = payload.daily_minutes
         return CourseRead.model_validate(course)
+
+
+@router.delete("/{course_id}", status_code=204)
+async def delete_course(course_id: UUID, current_user: CurrentUser, session: Session) -> Response:
+    async with session.begin():
+        deleted = await session.scalar(
+            delete(Course)
+            .where(Course.id == course_id, Course.user_id == current_user.id)
+            .returning(Course.id)
+        )
+        if deleted is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy môn học.")
+    return Response(status_code=204)
 
 
 @router.put("/{course_id}/materials/{document_id}", response_model=StudyMaterial)

@@ -38,6 +38,9 @@ class Quiz(Base):
         Uuid, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[str] = mapped_column(String(16), server_default="legacy", nullable=False)
+    course_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("courses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -78,6 +81,7 @@ class QuizQuestion(Base):
     source_document_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_chunk_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    citations: Mapped[list[dict[str, str | int | None]] | None] = mapped_column(JSON)
     quiz: Mapped[Quiz] = relationship(back_populates="questions")
 
 

@@ -130,10 +130,11 @@ function CourseProgress({ courseId, topics }: { courseId: string; topics: StudyT
   );
 }
 
-export function SourcePreview({ topic, label = "Đọc nguồn", title }: {
+export function SourcePreview({ topic, label = "Đọc nguồn", title, selectExcerpts }: {
   topic: PracticeTarget;
   label?: string;
   title?: string;
+  selectExcerpts?: (excerpts: string[]) => string[];
 }) {
   const [excerpts, setExcerpts] = useState<string[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -150,7 +151,8 @@ export function SourcePreview({ topic, label = "Đọc nguồn", title }: {
     setLoading(true);
     setError(false);
     try {
-      setExcerpts(await readSource(topic));
+      const source = await readSource(topic);
+      setExcerpts(selectExcerpts ? selectExcerpts(source) : source);
     } catch {
       setError(true);
     } finally {
@@ -167,6 +169,7 @@ export function SourcePreview({ topic, label = "Đọc nguồn", title }: {
           {title && <p className="mb-2 break-words font-semibold">{title}</p>}
           {loading && <p role="status">Đang tải nguồn…</p>}
           {error && <p role="alert" className="text-rose-800">Không thể tải nguồn. Hãy đóng và mở lại để thử lại.</p>}
+          {excerpts?.length === 0 && <p>Không tìm thấy câu được dẫn trên nguồn đã lưu.</p>}
           {excerpts?.map((excerpt, index) => <p key={index} className="mb-2 whitespace-pre-wrap break-words last:mb-0">{excerpt}</p>)}
         </div>
       )}

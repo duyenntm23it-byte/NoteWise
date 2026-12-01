@@ -19,6 +19,7 @@ from app.schemas.quiz import (
     GeminiQuizSchema,
     GeneratedQuiz,
     QuizAttemptRead,
+    QuizCitation,
     QuizQuestionRead,
     QuizQuestionResult,
     QuizRead,
@@ -28,6 +29,7 @@ from app.schemas.quiz import (
 from app.schemas.study import ReviewSource
 from app.services.analytics import selected_answers
 from app.services.rag import GeminiAnswerService
+from app.services.study import get_owned_course
 
 MAX_CONTEXT_CHARS = 12_000
 MAX_INVALID_OUTPUT_REGENERATIONS = 1
@@ -37,8 +39,16 @@ QUIZ_SYSTEM_PROMPT = (
     "Write the quiz in the same language as the document excerpts. "
     "Each question must have exactly four distinct options and exactly one correct answer. "
     "Use correct_answer as a zero-based option index from 0 to 3. "
-    "Set source_excerpt to the number of the excerpt that supports the answer. "
-    "Explanations must be grounded in that excerpt."
+    "When the excerpts teach a rule, formula, or concept that can be applied to a new "
+    "scenario, include at least one question that asks the learner to do so. Supply all "
+    "new scenario facts in the question. For a calculation, choose new input numbers "
+    "and compute the answer using the rule from the excerpts. "
+    "For each question provide 1 to 5 citations in the order used by the explanation. "
+    "Each citation has an excerpt_number and one short, contiguous, verbatim quote "
+    "(at most 400 characters) containing only the words needed to support the answer. "
+    "Never cite text merely mentioning the topic. For application questions, cite each "
+    "necessary definition or formula and show how it applies to the facts given in the question. "
+    "If the excerpts cannot support the answer, choose a different question."
 )
 
 
@@ -179,7 +189,8 @@ def validate_generated_quiz(
     if len(quiz.questions) != num_questions:
         raise InvalidQuizOutput("The quiz provider returned the wrong number of questions.")
 
-    valid_source_numbers = {excerpt.excerpt_number for excerpt in context}
+    sources = {excerpt.excerpt_number: excerpt for excerpt in context}
+    used: set[int] = set()
     seen_questions: set[str] = set()
     for question in quiz.questions:
         normalized_question = re.sub(r"\s+", " ", question.question_text).strip().casefold()
@@ -197,9 +208,17 @@ def validate_generated_quiz(
             raise InvalidQuizOutput("A quiz answer index must be between 0 and 3.")
         if not question.explanation.strip():
             raise InvalidQuizOutput("Each quiz question must have an explanation.")
-        if question.source_excerpt not in valid_source_numbers:
-            raise InvalidQuizOutput("A quiz question cites an unknown source excerpt.")
-    used = {question.source_excerpt for question in quiz.questions}
+        seen_quotes: set[tuple[UUID | None, int | None, str]] = set()
+        for citation in question.citations:
+            source = sources.get(citation.excerpt_number)
+            quote = " ".join(citation.quote.split())
+            if source is None or not quote or quote not in " ".join(source.content.split()):
+                raise InvalidQuizOutput("A quiz citation is missing from its source excerpt.")
+            key = (source.document_id, source.page_number, quote)
+            if key in seen_quotes:
+                raise InvalidQuizOutput("A quiz question repeats a source quote.")
+            seen_quotes.add(key)
+            used.add(citation.excerpt_number)
     if {item.document_id for item in context if item.excerpt_number in used} != {
         item.document_id for item in context
     }:
@@ -254,10 +273,13 @@ async def generate_document_quiz(
     num_questions: int,
     generator: QuizGenerator,
     focus: ReviewSource | None = None,
+    course_id: UUID | None = None,
+    inherit_course: bool = True,
 ) -> QuizRead:
     ids = document_ids or ([document_id] if document_id is not None else [])
     documents = await get_quiz_documents(session, user_id, ids, exam=document_ids is not None)
     primary = documents[0]
+    await validate_quiz_course(session, user_id, course_id)
     chunks_query = select(DocumentChunk).where(DocumentChunk.document_id.in_(ids))
     label = "Đề thi thử" if document_ids is not None else "Quiz"
     if focus is not None:
@@ -317,19 +339,32 @@ async def generate_document_quiz(
                 options=[option.strip() for option in item.options],
                 correct_answer=item.correct_answer,
                 explanation=item.explanation.strip(),
-                source_document_id=source_by_number[item.source_excerpt].document_id,
-                source_document_title=source_titles[source_by_number[item.source_excerpt].document_id],
-                source_chunk_index=source_by_number[item.source_excerpt].chunk_index,
-                source_page_number=source_by_number[item.source_excerpt].page_number,
+                source_document_id=primary_source.document_id,
+                source_document_title=source_titles[primary_source.document_id],
+                source_chunk_index=primary_source.chunk_index,
+                source_page_number=primary_source.page_number,
+                citations=[
+                    QuizCitation(
+                        document_title=source_titles[source.document_id],
+                        page_number=source.page_number,
+                        chunk_index=source.chunk_index,
+                        quote=" ".join(citation.quote.split()),
+                    ).model_dump()
+                    for citation in item.citations
+                    for source in (source_by_number[citation.excerpt_number],)
+                ],
             )
             for position, item in enumerate(generated.questions, start=1)
+            for primary_source in (source_by_number[item.citations[0].excerpt_number],)
         ],
     )
     async with session.begin():
+        await validate_quiz_course(session, user_id, course_id, lock=True)
         persisted_documents = await get_quiz_documents(
             session, user_id, ids, exam=document_ids is not None, lock=True
         )
         persisted_document = persisted_documents[0]
+        quiz.course_id = persisted_document.course_id if inherit_course else course_id
         session.add(quiz)
         if len(ids) == 1:
             quiz.title = f"{persisted_document.title[:254 - len(label)]} {label}"
@@ -346,9 +381,9 @@ async def list_user_quizzes(session: AsyncSession, user_id: UUID) -> list[QuizSu
         .scalar_subquery()
     )
     result = await session.execute(
-        select(Quiz, Document.title, Document.course_id, Course.name, latest_score)
+        select(Quiz, Document.title, Course.name, latest_score)
         .join(Document, Quiz.document_id == Document.id)
-        .outerjoin(Course, Document.course_id == Course.id)
+        .outerjoin(Course, Quiz.course_id == Course.id)
         .where(Quiz.user_id == user_id)
         .order_by(Quiz.created_at.desc(), Quiz.id.desc())
     )
@@ -361,11 +396,11 @@ async def list_user_quizzes(session: AsyncSession, user_id: UUID) -> list[QuizSu
             latest_score=score,
             document_id=quiz.document_id,
             document_title=title,
-            course_id=course_id,
+            course_id=quiz.course_id,
             course_name=course_name,
             kind=quiz.kind,
         )
-        for quiz, title, course_id, course_name, score in result.all()
+        for quiz, title, course_name, score in result.all()
     ]
 
 
@@ -384,6 +419,28 @@ async def delete_user_quiz(session: AsyncSession, *, user_id: UUID, quiz_id: UUI
             delete(Quiz).where(Quiz.id == quiz_id, Quiz.user_id == user_id).returning(Quiz.id)
         )
     return deleted is not None
+
+
+async def validate_quiz_course(
+    session: AsyncSession, user_id: UUID, course_id: UUID | None, *, lock: bool = False,
+) -> None:
+    if course_id is not None and (
+        await get_owned_course(session, user_id, course_id, lock=lock) is None
+    ):
+        raise LookupError("Không tìm thấy môn học.")
+
+
+async def assign_quiz_course(
+    session: AsyncSession, *, user_id: UUID, quiz_id: UUID, course_id: UUID | None,
+) -> None:
+    async with session.begin():
+        await validate_quiz_course(session, user_id, course_id, lock=True)
+        quiz = await session.scalar(
+            select(Quiz).where(Quiz.id == quiz_id, Quiz.user_id == user_id).with_for_update()
+        )
+        if quiz is None:
+            raise LookupError("Không tìm thấy bộ đề.")
+        quiz.course_id = course_id
 
 
 async def get_latest_quiz_attempt(
@@ -425,6 +482,9 @@ def _grade_questions(
             ),
             source_chunk_index=question.source_chunk_index,
             source_page_number=question.source_page_number,
+            citations=[
+                QuizCitation.model_validate(citation) for citation in (question.citations or [])
+            ],
         ))
     return results
 

@@ -117,6 +117,87 @@ Sau phản hồi của người dùng, giao diện hiện chuyển về trang đ
 - Giữ API upload cũ cho Material Hub. Upload theo môn thêm tham số `course_id` và kiểm tra quyền sở hữu trong giao dịch tạo tài liệu. Bản sửa dùng schema đã có.
 - 65 test backend, 24 test Chromium trên bản build, Ruff và frontend lint đạt. Đã kiểm tra với PostgreSQL và Gemini thật. Tải PDF trực tiếp vào môn trả HTTP 201 và tài liệu xuất hiện trong Study Plan mà không cần gán thêm.
 
+## Giao diện Stitch cho app Chương 6 ngày 29/11/2026
+
+- Đã mở [prototype NoteWise trên Google Stitch](https://stitch.google.com/projects/4641196323269393212), đối chiếu Hôm nay, Môn học, Chi tiết môn học và bấm qua cả ba tab. Nút **Bắt đầu ôn** của prototype mở tab Tài liệu. App thật mở thẳng **Kế hoạch ôn** của đúng môn và đánh dấu đúng trang PDF hoặc đoạn TXT cần luyện.
+- Frontend dùng màu chàm, nền sáng, Be Vietnam Pro cho nội dung và Inter cho nhãn. Sidebar desktop thu thành thanh điều hướng ba mục trên mobile. Cùng kiểu trình bày và tiếng Việt được áp dụng cho đăng nhập, đăng ký, bài giảng mẫu, kho tài liệu, hỏi đáp, quiz, kết quả và tiến độ.
+- **Hôm nay** lấy các mục đến lịch từ FastAPI, ưu tiên phần có tỉ lệ câu chưa đúng cao hơn rồi xét ngày thi khi ngang nhau. Thẻ ưu tiên hiện lý do, thời lượng và kết quả theo phần nếu có. Tài khoản mới có lối tạo môn trực tiếp.
+- **Môn học** có tìm theo tên môn hoặc tệp, lọc theo ngày thi và mở chi tiết từng môn. Tab **Tài liệu** cho tải trực tiếp, chuyển tệp có sẵn, gỡ liên kết, hỏi đáp và tạo quiz theo tệp. Trạng thái lấy từ API. Khi xử lý thất bại, nút thử tải lại mở trình chọn tệp để gửi lại.
+- Tab **Tiến độ** hiển thị điểm và ngày làm theo trang hoặc đoạn nguồn. Mục **Tiến độ** trên menu mở tổng quan và có liên kết tới từng môn. Kết quả quiz giữ câu chưa đúng, đáp án, lời giải và số trang hoặc đoạn nguồn. Luồng luyện theo phần dùng ba câu theo API hiện có.
+- Giữ các đường dẫn dashboard. Liên kết cũ `/dashboard/plan?course=…` chuyển vào tab Kế hoạch ôn. Các địa chỉ `/materials`, `/quiz` và `/analytics` dẫn tới màn hình tương ứng của dashboard. Thay đổi nằm trong frontend và nhật ký này. Nhánh local vẫn là `codex/notewise-ui-prep` tại `4f8b202`. Chưa tạo commit hoặc push GitHub.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| PostgreSQL local và FastAPI | Cụm PostgreSQL được khởi động với tham số cổng `55432`. `alembic current` trả `0006_study_courses (head)`. API cổng `8000` trả HTTP 200 ở trang gốc. |
+| `npm.cmd run lint` và `npm.cmd run build` | Đạt. Bản Next.js production phục vụ tại cổng `3000`. |
+| Playwright Chromium trên bản production | 25 test đạt, gồm liên kết từ Hôm nay đến đúng phần ở viewport 390 px, trạng thái tài liệu, đường dẫn kế hoạch cũ, bài mẫu và kết quả quiz. Bộ test dùng API giả cho các luồng đăng nhập. |
+| Backend `pytest -q` và `ruff check` | 65 test đạt, hai cảnh báo deprecation có sẵn. Ruff đạt. |
+| Luồng thật người mới trên Chromium | Đăng ký HTTP 201, đăng nhập HTTP 200, tạo môn HTTP 201. Tải PDF thẳng vào môn trả HTTP 201, tệp chuyển **Sẵn sàng** và giao diện quay về đúng môn. |
+| Luồng thật người quay lại trên Chromium | Sau khi tạo thêm môn đối chiếu, đăng xuất rồi đăng nhập, **Bắt đầu ôn** mở đúng môn, tab Kế hoạch ôn, trang 1 và liên kết luyện đúng trang. |
+| Hỏi đáp, luyện theo phần và kết quả với Gemini thật | Hỏi đáp HTTP 200 chỉ gửi tệp được chọn và mở trích dẫn trang 2. Tạo bài luyện HTTP 201 cho trang 1, nộp HTTP 200. Giao diện hiện ba lời giải và nguồn, điểm `0/3` xuất hiện trong tab Tiến độ của môn. |
+
+Đã đối chiếu bố cục ở Chromium desktop 1440 px và mobile 390 px. Các lượt chạy thật dùng tài khoản kiểm thử riêng trong database local. Còn cần kiểm tra trên thiết bị mobile thật, Safari và Firefox, cùng kịch bản có nhiều PDF trong cùng môn và lỗi xử lý khi dùng Gemini thật. Báo cáo và slide để phiên sau.
+
+## Chạy NoteWise từ VS Code
+
+- Trên máy demo, mở thư mục gốc NoteWise trong VS Code, bấm `Ctrl+Shift+P`, chọn **Tasks: Run Task** rồi chọn **Chạy NoteWise**. Task kiểm tra PostgreSQL local ở cổng `55432` và chạy FastAPI cùng Next.js trong hai terminal của VS Code khi cần.
+- Cấu hình và script nằm trong thư mục `.vscode` local, được Git bỏ qua. Đã chạy thử cả hai lệnh của task. PostgreSQL nhận kết nối và script nhận ra FastAPI, Next.js đang chạy. Chưa chạy lại task từ trạng thái tắt cả ba dịch vụ.
+
+## Tìm môn và hỏi đáp theo môn
+
+- Ô tìm kiếm chỉ so tên môn và hỗ trợ gõ tiếng Việt không dấu. Khi vào hỏi đáp từ một tệp, giao diện mở đúng môn và chọn sẵn tệp đó. Bộ chọn tài liệu chỉ hiện các tệp sẵn sàng trong môn. API kiểm tra quyền sở hữu và từ chối tệp thuộc môn khác.
+- Hỏi đáp gửi tối đa sáu lượt gần nhất trong cuộc trò chuyện hiện tại. **Giải thích thêm bằng kiến thức chung** mặc định tắt. Khi bật, phần mở rộng hiện dưới nhãn riêng và API chặn nội dung do mô hình đánh dấu ngoài phạm vi môn. Đường dẫn hỏi đáp cũ có tệp chưa gắn môn vẫn dùng được ở chế độ tài liệu.
+- Lint, build, Ruff, 25 test Chromium và 66 test backend đạt. Kiểm tra Chromium bổ sung xác nhận tìm không dấu, ẩn tệp ngoài môn, chế độ mở rộng mặc định tắt và gửi ngữ cảnh ở câu nối tiếp. Test phạm vi, lịch sử và kiểm soát phần kiến thức chung dùng API hoặc Gemini giả. Cần đối chiếu thêm với Gemini thật trên các đề TOPIK dài và câu hỏi chuyển chủ đề.
+
+## Hai cách tạo đề và tổ chức thư viện Quiz
+
+- **AI tạo đề** cho chọn 1–3 PDF sẵn sàng, yêu cầu cùng môn khi chọn nhiều tệp, và nhập tay 5–50 câu. API từ chối kết quả thiếu câu, trùng câu hoặc thiếu nguồn từ một tệp đã chọn. Mỗi câu giữ tên và trang nguồn riêng. Quiz cũ và luyện ba câu theo phần dùng đường dẫn cũ.
+- **Nhập đề có sẵn** đọc văn bản PDF đã tải, nhận diện câu đánh số và A/B/C/D, hiện số nhận diện và số bị bỏ qua. Người học có thể sửa, bỏ hoặc bổ sung câu, rồi duyệt đủ đáp án trước khi lưu. PDF scan và câu phụ thuộc hình ảnh nằm ngoài phạm vi bản đầu.
+- **Làm lại câu sai** dùng các câu sai hoặc bỏ trống và chấm riêng trong phiên giao diện. Điểm gốc vẫn lưu trong PostgreSQL. Lượt ôn câu sai hiện không được lưu thành lượt nộp mới. Danh sách Quiz gom theo môn rồi theo PDF, với nhóm riêng cho đề nhiều PDF.
+- Migration `0007_quiz_exams` mở giới hạn số câu và thêm nguồn riêng cho câu hỏi. Theo AGENTS.md, người phát triển áp dụng migration trước khi khởi động lại app. Các kiểm thử của đợt này dùng database kiểm thử và Gemini giả. Kết quả với PostgreSQL và Gemini thật được ghi ở phần tiếp theo.
+- Build, lint, Ruff, 68 test backend và 27 test Chromium trên bản production đạt. Test kiểm tra tạo và chấm 50 câu, đề hai PDF giữ đúng nguồn, lưu đề đã duyệt và làm lại câu sai mà vẫn giữ điểm gốc.
+
+## Kiểm tra bản local và chuẩn bị Railway ngày 29/11/2026
+
+- Khi bắt đầu, cả ba cổng local chưa có tiến trình nghe. Đã chạy hai nhánh của script task **Chạy NoteWise** từ PowerShell. PostgreSQL nghe ở `127.0.0.1:55432`, FastAPI ở cổng 8000 và Next.js ở cổng 3000. `alembic current` trả `0007_quiz_exams (head)`. Trang `/dashboard/quiz` trả HTTP 200 và OpenAPI có cả endpoint xem trước lẫn lưu đề nhập.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Tạo 50 câu với PostgreSQL và Gemini thật | Hai PDF kiểm thử trong cùng một môn, mỗi tệp 5 trang. API trả 201 sau 16,5 giây, đủ 50 câu và giữ đáp án tới lúc nộp. Cả hai PDF đều có câu hỏi và 50/50 câu có số trang nguồn. Lượt thử lưu 19/50 và API thư viện trả lại điểm. |
+| Nhập đề Tư tưởng Hồ Chí Minh do người dùng chọn | PDF 7 trang có khóa đáp án. Bản xem trước nhận đủ 50 câu, 0 câu bỏ qua và 50 đáp án. Lưu và nộp thử bằng khóa đã nhập đạt 50/50. API thư viện trả lại điểm đã lưu. Tệp được xử lý trong bản local và phần văn bản trích xuất đi qua Gemini để tạo embedding. |
+| Bố cục khó và thiếu đáp án | PDF mô phỏng có 4 câu đánh số. Parser bỏ qua 1 câu thiếu lựa chọn và 1 câu có thứ tự trích xuất sai vì bố cục hai cột. Hai câu còn lại thiếu khóa đáp án, API trả 422 khi lưu. Sau khi duyệt đáp án, lưu và chấm 2/2 thành công. |
+| Gemini trả thiếu câu | Test với Gemini giả xác nhận API thử lại đúng một lần khi thiếu câu và trả 502 nếu vẫn thiếu. API lưu được khi lần thử lại trả đúng số câu. Lượt tạo 50 câu với Gemini thật ở trên thành công. |
+| Hỏi đáp TOPIK II với Gemini thật | Đề đọc kỳ 96 có 25 trang và tạo 24 đoạn. Câu về hươu cao cổ và câu nối tiếp về thời gian nghiên cứu đều trích đúng trang PDF 17. Câu lạc chủ đề về làm bánh trả thông báo phạm vi, không kèm nguồn hay kiến thức chung dù người dùng bật chế độ mở rộng. [Đề TOPIK II kỳ 96](https://topik.apnx.org/pdf/96%ED%9A%8C_%EB%AC%B8%EC%A0%9C%EC%A7%80%20TOPIK2_%EC%9D%BD%EA%B8%B0.pdf) |
+| Kiểm thử hồi quy | 68 test backend đạt với 3 cảnh báo deprecation của Starlette. Ruff, frontend lint và 27 test Chromium đạt. Chromium chạy trên web local với API giả ở các luồng cần xác thực. |
+
+- Thêm Dockerfile riêng cho FastAPI và Next.js, cùng script tạo hai thư mục mã nguồn tạm từ working tree. Gói thử có 97 tệp, gồm `0007_quiz_exams`, code nhập đề và màn Hôm nay. PDF duy nhất trong gói là PDF mẫu đi kèm app. Cấu hình local, upload, dữ liệu PostgreSQL, dependency cài sẵn và tài liệu dùng để kiểm thử nằm ngoài gói. [Hướng dẫn Railway](../chapter-06-ai-coding-pair-programming/notewise-app/deploy/RAILWAY.md)
+- Đã build Next.js standalone từ gói trên Windows. `/login`, `/dashboard/quiz` và PDF mẫu trả HTTP 200, nội dung PDF khớp bản nguồn và JavaScript chứa đúng HTTPS origin đặt lúc build. FastAPI từ gói khởi động với biến thử nghiệm, `alembic heads` trả `0007_quiz_exams` và CORS preflight chấp nhận đúng origin web. Máy chưa có Docker hoặc WSL để kiểm tra image Linux tại local.
+- Phương án Railway dùng ba dịch vụ và hai volume, PostgreSQL online mới trên mạng nội bộ, PDF ở `/data/uploads` và bộ thông tin xác thực mới. Free dài hạn có một volume. Trial có tối đa ba volume và $5 tín dụng một lần trong tối đa 30 ngày. Hobby có phí tối thiểu $5/tháng, phần sử dụng vượt $5 tính theo thực tế. Chờ chọn gói, ngân sách và quyền công khai domain. [Giá Railway](https://railway.com/pricing) · [Giới hạn Trial và Free](https://docs.railway.com/pricing/free-plan) · [Giới hạn volume](https://docs.railway.com/volumes/reference)
+- Chưa tạo dự án Railway, chưa chạy migration online và chưa có link. Sau khi được duyệt, cần kiểm tra đăng ký, upload, hỏi đáp, tạo và nhập đề, điểm lưu, rồi đọc lại PDF gốc sau khi khởi động lại dịch vụ. Nhánh local vẫn ở `4f8b202` với các thay đổi trong working tree.
+
+## Triển khai thử trên Railway ngày 29/11/2026
+
+- Đã tạo project NoteWise trên Railway Trial theo xác nhận của người dùng. Ba dịch vụ web, API và PostgreSQL/pgvector báo `SUCCESS`. PostgreSQL chỉ nhận kết nối nội bộ và có volume riêng. API có volume PDF tại `/data`. Mã được tải từ gói local, gồm duy nhất PDF mẫu của app.
+- Build web lần đầu phát hiện lockfile thiếu dependency phụ trên Linux. Đã đồng bộ lockfile bằng npm 11.19.1 cho Linux x64 và kiểm tra `npm ci --dry-run` với npm local trên Windows. Lần build Linux tiếp theo thành công.
+- HTTPS trả 200 cho trang đăng nhập, PDF mẫu, luồng chấm quiz mẫu và OpenAPI. CORS preflight từ origin web trả 200. Lượt đăng ký kiểm thử gặp HTTP 500 vì database mới chưa có bảng `users`. Theo `AGENTS.md`, người phát triển chạy migration đến `0007_quiz_exams`.
+- Người phát triển đã chạy migration đến `0007_quiz_exams`. Đăng ký HTTP 201, đăng nhập HTTP 200 và thư viện tài khoản mới rỗng. Sau khi thêm khóa Gemini do người dùng cung cấp, API nhận khóa nhưng Gemini trả 403 vì dự án Google không đủ điều kiện dùng Free Tier. Upload trả 502. Cần khóa mới từ dự án Gemini đủ điều kiện miễn phí trước khi kiểm tra upload, hỏi đáp, tạo và nhập đề, chấm điểm và đọc lại PDF gốc sau khi khởi động lại API. Chưa gửi link cho nhóm.
+- Đã dừng ba dịch vụ theo yêu cầu và sau đó khởi động lại trên cùng project với hai volume cũ. Web, API và PostgreSQL đều báo `SUCCESS`. `alembic current` trên Railway vẫn ở `0007_quiz_exams (head)`. Trang đăng nhập, PDF mẫu và đăng ký thử hoạt động. Upload PDF vẫn trả 502 do Gemini từ chối Free Tier cho dự án của khóa đang cài.
+- Đã chuyển sang khóa từ dự án Gemini miễn phí và triển khai lại API. Upload PDF mẫu trả 201, hỏi đáp trả một trích dẫn, sinh đủ 5 câu và đọc lại được điểm từ thư viện. PDF đề kiểm thử nhập đủ hai câu với đáp án, chấm 2/2 và xác nhận điểm trực tiếp trong PostgreSQL. Sau khi khởi động lại API, SHA-256 của PDF nhập trên volume vẫn khớp tệp gốc. Ba dịch vụ báo `SUCCESS`.
+
+## Ôn theo bộ đề ngày 29/11/2026
+
+- **Hôm nay** gợi ý bộ đề dựa trên số câu chưa đúng trong lượt làm đầy đủ gần nhất. Ưu tiên môn có ngày thi gần hơn, rồi xét số câu cần ôn. Các bài luyện ba câu theo trang cũ nằm ngoài gợi ý này. Tab **Bộ đề** mở kho đề của môn. Các liên kết Kế hoạch ôn cũ vẫn mở được.
+- Mở hoặc làm lại đề đã lưu sẽ xáo thứ tự câu, dùng nguyên nội dung và thứ tự lựa chọn. **Ôn câu sai** lấy câu sai hoặc bỏ trống từ lượt làm đầy đủ đã lưu. Các vòng tiếp theo chỉ giữ câu chưa đúng và chạy trong phiên hiện tại. Điểm đầy đủ vẫn lưu riêng. **Xem nguồn** trong lời giải mở đúng đoạn hoặc trang đã trích xuất khi PDF nguồn còn trong kho.
+- Xác nhận API giới hạn lượt làm theo tài khoản và chỉ trả lời giải sau khi có lượt nộp đầy đủ. Build, TypeScript, lint, Ruff, 68 test backend và 29 test Chromium đạt. Không cần migration mới hay gọi Gemini để làm lại đề. Đã tải lại API local với endpoint mới. Bản Railway chưa cập nhật luồng ôn này.
+
+## Demo Kinh tế chính trị ngày 30/11/2026
+
+- Dùng hai PDF tự soạn về **Hàng hóa và tiền tệ**. Bài giảng có hai trang và đề mẫu có năm câu A/B/C/D. Bảng đáp án của đề mẫu cố ý thiếu câu 3, đáp án cần điền là **C · 14.000 đồng**. Đã kiểm tra bản render của cả ba trang và văn bản trích xuất. [Bài giảng mẫu](demo/ktct-bai-giang-hang-hoa-va-tien-te.pdf) · [Đề luyện mẫu](demo/ktct-de-luyen-mau-thieu-dap-an.pdf)
+- **Tạo đề bằng Gemini thật.** FastAPI local trả 201 và tạo đủ năm câu. Các đoạn trích của cả năm câu khớp với văn bản ở số trang đã lưu. Trên Chromium, gắn cờ câu 4 khi để trống, chuyển câu và quay lại thấy cờ vẫn còn. Khi cố ý chọn sai câu 2 và bỏ trống câu 4, kết quả là 3/5. Nút ôn lại chỉ mở đúng hai câu này. Tải lại kết quả vẫn thấy 3/5.
+- **Kiểm tra nguồn.** Trên màn kết quả, nút Xem nguồn của bài tính tiền thừa mở một đoạn ngắn ở **Trang 2**. Đoạn trích đủ để đối chiếu đáp án 14.000 đồng. Đã mở và ẩn lại trên Chromium. Lượt sinh này dùng lại số liệu có trong bài giảng và mỗi câu có một đoạn nguồn.
+- **Nhập đề PDF.** Lần tải đầu trả 502 ở bước embedding. Thử lại tải thành công. App nhận diện đủ năm câu, bỏ qua 0 và chỉ để trống đáp án câu 3. Khi bấm lưu, kiểm tra bắt buộc của trình duyệt đưa tiêu điểm về ô đáp án câu 3. Sau khi chọn C, đề lưu được, chấm đúng 5/5 và hiển thị điểm trong Kho đề.
+- Hai luồng chạy với tài khoản kiểm thử riêng trên app local, FastAPI, PostgreSQL và Gemini thật. Phần cảnh báo riêng trong ứng dụng khi thiếu đáp án, câu vận dụng dùng dữ kiện mới và câu cần dẫn nhiều trang chưa được xác nhận trong lượt demo này.
+
 ## Nhật ký sử dụng AI
 
 | Ngày | Bối cảnh và yêu cầu gửi AI | Kết quả cần đối chiếu | Kiểm chứng hoặc quyết định |

@@ -11,6 +11,8 @@ REQUIRED_FILES = (
     "backend/Dockerfile",
     "backend/alembic.ini",
     "backend/alembic/versions/0007_quiz_exams.py",
+    "backend/alembic/versions/0008_quiz_citations.py",
+    "backend/alembic/versions/0009_quiz_courses.py",
     "backend/app/services/quiz_import.py",
     "backend/requirements.txt",
     "frontend/.dockerignore",

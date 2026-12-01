@@ -5,6 +5,7 @@ export interface Course {
   name: string;
   exam_date: string | null;
   daily_minutes: number;
+  quiz_count?: number;
 }
 
 export interface CourseList {

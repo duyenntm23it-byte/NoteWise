@@ -37,7 +37,7 @@ export async function mockApi(page: Page, handler: ApiMock, seedSession = true) 
   const corsHeaders = {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "authorization, content-type",
-    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   };
 
   await page.route(`${apiBaseUrl}/api/v1/**`, async (route) => {

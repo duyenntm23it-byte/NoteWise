@@ -104,8 +104,8 @@ export function TodayWorkspace() {
           <h2 className="text-xl font-bold">{quizzes.length ? "Hôm nay chưa có bộ đề cần ôn" : "Bắt đầu với bộ đề đầu tiên"}</h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">{quizzes.length
             ? "Mở kho đề để chọn bộ đề muốn làm."
-            : "Tải tài liệu vào môn học, rồi tạo hoặc nhập một bộ đề để luyện tập."}</p>
-          <Link href={courses.length || quizzes.length ? quizLibraryHref() : "/dashboard/courses?new=1"} className={`mt-5 ${buttonClass}`}>{courses.length || quizzes.length ? "Mở kho đề" : "Tạo môn học"}</Link>
+            : "Tạo đề từ bài giảng hoặc nhập một đề có sẵn."}</p>
+          <Link href={quizzes.length ? quizLibraryHref() : "/dashboard/quiz?new=1"} className={`mt-5 ${buttonClass}`}>{quizzes.length ? "Mở kho đề" : "Tạo bộ đề"}</Link>
         </section>
       )}
     </>

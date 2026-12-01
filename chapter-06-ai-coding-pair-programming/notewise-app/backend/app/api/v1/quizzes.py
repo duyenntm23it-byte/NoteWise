@@ -12,6 +12,7 @@ from app.schemas.quiz import (
     ImportQuizRequest,
     ImportSource,
     QuizAttemptRead,
+    QuizCourseWrite,
     QuizGenerateRequest,
     QuizRead,
     QuizSubmitRequest,
@@ -24,6 +25,7 @@ from app.services.quizzes import (
     QuizDocumentNotReady,
     QuizGenerator,
     QuizQuestionNotInQuiz,
+    assign_quiz_course,
     delete_user_quiz,
     generate_document_quiz,
     get_latest_quiz_attempt,
@@ -57,6 +59,8 @@ async def generate_quiz(
             num_questions=payload.num_questions,
             generator=generator,
             focus=payload.focus,
+            course_id=payload.course_id,
+            inherit_course="course_id" not in payload.model_fields_set,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -135,6 +139,22 @@ async def delete_quiz(
 ) -> Response:
     if not await delete_user_quiz(session, user_id=current_user.id, quiz_id=quiz_id):
         raise HTTPException(status_code=404, detail="Không tìm thấy bộ đề.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/{quiz_id}/course", status_code=204)
+async def set_quiz_course(
+    quiz_id: UUID,
+    payload: QuizCourseWrite,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    try:
+        await assign_quiz_course(
+            session, user_id=current_user.id, quiz_id=quiz_id, course_id=payload.course_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

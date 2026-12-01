@@ -8,10 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.quiz import Quiz, QuizQuestion
 from app.schemas.quiz import DraftQuestion, ImportPreview, ImportQuizRequest, QuizRead
 from app.services.documents import DocumentTextError, extract_document_pages
-from app.services.quizzes import QuizDocumentEmpty, get_quiz_documents, player_quiz_read
+from app.services.quizzes import (
+    QuizDocumentEmpty,
+    get_quiz_documents,
+    player_quiz_read,
+    validate_quiz_course,
+)
 
 QUESTION = re.compile(r"(?im)^[ \t]*(?:câu[ \t]+|question[ \t]+)?(\d{1,3})[ \t]*[.):][ \t]*")
 OPTION = re.compile(r"(?<!\S)([A-D])[.):]\s+")
+INLINE_ANSWER = re.compile(
+    r"(?im)^[ \t]*(?:đáp án(?: đúng)?|answer)[ \t]*[:\-][ \t]*([A-D])[.)]?[ \t]*\r?$"
+)
 KEY_HEADING = re.compile(r"(?im)^\s*(?:bảng\s+)?(?:đáp án|answer key)\s*[:\-]?\s*$")
 KEY_ITEM = re.compile(r"\b(\d{1,3})\s*[.):\-]?\s*([A-D])\b", re.I)
 
@@ -45,12 +53,13 @@ def parse_import_pages(pages: list[tuple[int | None, str]]) -> ImportPreview:
         text = text[:key_heading.start()]
 
     matches = list(QUESTION.finditer(text))
-    if len(matches) > 50:
-        raise QuizDocumentEmpty("PDF có hơn 50 câu được nhận diện. Hãy tách đề rồi nhập lại.")
     questions = []
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
         body = text[match.end():end].strip()
+        inline_answer = INLINE_ANSWER.search(body)
+        if inline_answer:
+            body = body[:inline_answer.start()]
         options = list(OPTION.finditer(body))
         if [item[1] for item in options] != list("ABCD"):
             continue
@@ -62,10 +71,17 @@ def parse_import_pages(pages: list[tuple[int | None, str]]) -> ImportPreview:
         if not prompt or len(prompt) > 4000 or any(not part or len(part) > 4000 for part in parts):
             continue
         source = next(page for offset, page in reversed(offsets) if offset <= match.start())
+        correct_answer = key.get(int(match[1]))
+        if correct_answer is None and inline_answer:
+            correct_answer = "ABCD".index(inline_answer[1].upper())
         questions.append(DraftQuestion(
-            question_text=prompt, options=parts, correct_answer=key.get(int(match[1])),
+            question_text=prompt, options=parts, correct_answer=correct_answer,
             source_page_number=source,
         ))
+        if len(questions) > 50:
+            raise QuizDocumentEmpty(
+                "PDF có hơn 50 câu có đủ nội dung và lựa chọn. Hãy tách đề rồi nhập lại."
+            )
     return ImportPreview(
         questions=questions, detected=len(matches), skipped=len(matches) - len(questions)
     )
@@ -75,11 +91,16 @@ async def save_import(
     session: AsyncSession, user_id: UUID, payload: ImportQuizRequest
 ) -> QuizRead:
     async with session.begin():
+        await validate_quiz_course(session, user_id, payload.course_id, lock=True)
         document = (await get_quiz_documents(
             session, user_id, [payload.document_id], exam=True, lock=True
         ))[0]
+        course_id = payload.course_id
+        if "course_id" not in payload.model_fields_set:
+            course_id = document.course_id
         quiz = Quiz(
             user_id=user_id, document_id=document.id, kind="import",
+            course_id=course_id,
             title=f"{document.title[:243]} · Đề nhập",
             total_questions=len(payload.questions),
         )

@@ -64,5 +64,5 @@ test("signs in and opens the dashboard", async ({ page }) => {
 
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "Hôm nay" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Tạo môn học" })).toHaveAttribute("href", "/dashboard/courses?new=1");
+  await expect(page.getByRole("link", { name: "Tạo bộ đề" })).toHaveAttribute("href", "/dashboard/quiz?new=1");
 });

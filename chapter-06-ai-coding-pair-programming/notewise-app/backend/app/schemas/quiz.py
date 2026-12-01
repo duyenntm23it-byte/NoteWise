@@ -12,6 +12,7 @@ class QuizGenerateRequest(BaseModel):
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=3)
     num_questions: Annotated[int, Field(strict=True)]
     focus: ReviewSource | None = None
+    course_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_question_count(self) -> "QuizGenerateRequest":
@@ -34,12 +35,17 @@ class QuizGenerateRequest(BaseModel):
 # Không dùng extra="forbid" hay StrictInt ở đây: Gemini không hỗ trợ
 # "additionalProperties" và sẽ trả lỗi 400. Kết quả trả về luôn được
 # validate lại bằng GeneratedQuiz (chặt) bên dưới.
+class GeminiQuizCitation(BaseModel):
+    excerpt_number: int
+    quote: str
+
+
 class GeminiQuestionSchema(BaseModel):
     question_text: str
     options: list[str] = Field(description="Exactly four distinct answer options.")
     correct_answer: int = Field(description="Zero-based index (0 to 3) of the correct option.")
     explanation: str
-    source_excerpt: int = Field(description="Number of the excerpt that supports the answer.")
+    citations: list[GeminiQuizCitation]
 
 
 class GeminiQuizSchema(BaseModel):
@@ -47,6 +53,13 @@ class GeminiQuizSchema(BaseModel):
 
 
 # --- Schema CHẶT để validate kết quả từ Gemini ---
+class GeneratedQuizCitation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    excerpt_number: StrictInt
+    quote: str = Field(min_length=1, max_length=400)
+
+
 class GeneratedQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,7 +67,7 @@ class GeneratedQuestion(BaseModel):
     options: list[str]
     correct_answer: StrictInt
     explanation: str
-    source_excerpt: StrictInt
+    citations: list[GeneratedQuizCitation] = Field(min_length=1, max_length=5)
 
 
 class GeneratedQuiz(BaseModel):
@@ -74,7 +87,12 @@ class DraftQuestion(BaseModel):
     source_page_number: int | None = Field(default=None, ge=1)
 
 
+class QuizCourseWrite(BaseModel):
+    course_id: UUID | None
+
+
 class ImportQuizRequest(ImportSource):
+    course_id: UUID | None = None
     questions: list[DraftQuestion] = Field(min_length=1, max_length=50)
 
 
@@ -127,6 +145,13 @@ class QuizSubmitRequest(BaseModel):
         return self
 
 
+class QuizCitation(BaseModel):
+    document_title: str
+    page_number: int | None
+    chunk_index: int
+    quote: str
+
+
 class QuizQuestionResult(BaseModel):
     question_id: UUID
     position: int
@@ -140,6 +165,7 @@ class QuizQuestionResult(BaseModel):
     source_document_id: UUID | None = None
     source_chunk_index: int | None
     source_page_number: int | None
+    citations: list[QuizCitation] = Field(default_factory=list)
 
 
 class QuizAttemptRead(BaseModel):
