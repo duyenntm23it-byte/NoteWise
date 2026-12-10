@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
@@ -117,6 +117,14 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
   const [error, setError] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
 
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+
+  useEffect(() => {
+    const container = transcript.current;
+    if (container && followLatest.current) container.scrollTop = container.scrollHeight;
+  }, [messages, isSending]);
+
   const readyDocuments = useMemo(
     () => documents.filter((document) => document.status === "ready"),
     [documents],
@@ -150,7 +158,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
       const resolvedCourseId = requestedCourseId ?? courseData.materials.find(({ id }) => id === requestedDocumentId)?.course_id ?? null;
       const allowedIds = new Set(courseData.materials.filter((item) => resolvedCourseId
         ? item.course_id === resolvedCourseId : item.id === requestedDocumentId).map(({ id }) => id));
-      const scoped = payload.filter((item) => allowedIds.has(item.id));
+      const scoped = resolvedCourseId || requestedDocumentId ? payload.filter((item) => allowedIds.has(item.id)) : payload;
       setCourses(courseData.courses);
       setCourseId(resolvedCourseId);
       setDocuments(scoped);
@@ -165,7 +173,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
         const stillReady = current.filter((id) => readyIds.has(id));
         return stillReady.length > 0
           ? stillReady
-          : Array.from(readyIds);
+          : resolvedCourseId || readyIds.size === 1 ? Array.from(readyIds) : [];
       });
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Không thể tải danh sách tài liệu.");
@@ -201,7 +209,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
       return;
     }
     if (isLoadingDocuments) return;
-    if (selectedDocumentIds.length === 0 && !(activeCourse && useGeneralKnowledge)) {
+    if (selectedDocumentIds.length === 0 && !useGeneralKnowledge) {
       setError("Chọn ít nhất một tệp sẵn sàng để hỏi đáp.");
       return;
     }
@@ -220,6 +228,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
     setMessages((current) => [...current, userMessage]);
     setQuestion("");
     setError(null);
+    followLatest.current = true;
     setIsSending(true);
 
     try {
@@ -233,8 +242,8 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
           question: trimmedQuestion,
           document_ids: selectedDocumentIds,
           course_id: activeCourse?.id,
-          use_general_knowledge: Boolean(activeCourse && useGeneralKnowledge),
-          history: activeCourse ? messages.slice(-6).map(({ role, content, generalKnowledge }) => ({
+          use_general_knowledge: useGeneralKnowledge,
+          history: activeCourse || useGeneralKnowledge ? messages.slice(-6).map(({ role, content, generalKnowledge }) => ({
             role, content: [content, generalKnowledge].filter(Boolean).join("\n").slice(0, 2000),
           })) : [],
         }),
@@ -288,12 +297,12 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
         </p>
       </section>
 
-      <div className="grid min-h-[620px] gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
-        <aside className="rounded-lg border border-line bg-white p-5 shadow-sm">
+      <div className="grid gap-5 lg:h-[max(24rem,calc(100dvh-16rem))] lg:grid-cols-[270px_minmax(0,1fr)]">
+        <aside className="max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-line bg-white p-5 shadow-sm lg:max-h-none">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-semibold text-ink">Tài liệu nguồn</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Chọn các PDF/TXT trong cùng môn để hỏi đáp.</p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Chọn tài liệu để hỏi đáp. Bạn có thể lọc theo môn.</p>
             </div>
             <button
               type="button"
@@ -310,7 +319,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
             Môn học
             <select className={inputClass} value={activeCourse?.id ?? ""} disabled={isLoadingDocuments || isSending}
               onChange={(event) => router.push(event.target.value ? `/dashboard/chat?course=${encodeURIComponent(event.target.value)}` : "/dashboard/chat")}>
-              <option value="">Chọn môn học</option>
+              <option value="">Tất cả tài liệu</option>
               {courses.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
@@ -318,13 +327,11 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
             <p className="mt-6 text-sm text-slate-500" role="status">
               Đang tải tài liệu…
             </p>
-          ) : !activeCourse && !requestedDocumentId ? (
-            <p className="mt-4 text-sm text-slate-600">Chọn môn để hiện tài liệu của môn đó.</p>
           ) : readyDocuments.length === 0 ? (
             <div className="mt-6 rounded-md bg-slate-50 p-4">
               <p className="text-sm font-medium text-ink">Chưa có tài liệu sẵn sàng</p>
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                Tải PDF hoặc TXT để bắt đầu hỏi đáp.
+                Tải PDF, DOCX hoặc TXT để bắt đầu hỏi đáp.
               </p>
             </div>
           ) : (
@@ -364,24 +371,31 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
           )}
         </aside>
 
-        <section className="flex min-h-[620px] flex-col overflow-hidden rounded-lg border border-line bg-white shadow-sm">
-          <header className="flex items-center gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+        <section className="flex h-[max(24rem,72dvh)] min-h-0 flex-col overflow-hidden lg:h-full rounded-lg border border-line bg-white shadow-sm">
+          <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
             <span className="grid h-10 w-10 place-items-center rounded-md bg-indigo-50 text-lg text-brand">
               ✳
             </span>
             <div>
               <h2 className="text-sm font-semibold text-ink">Trợ lý NoteWise</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Trả lời từ tài liệu đã chọn</p>
+              <p className="mt-0.5 text-xs text-slate-500">{useGeneralKnowledge ? "Trả lời từ tài liệu và kiến thức chung" : "Trả lời từ tài liệu đã chọn"}</p>
             </div>
           </header>
 
           <div
-            className="flex-1 space-y-6 overflow-y-auto bg-slate-50/60 px-4 py-6 sm:px-7"
+            ref={transcript}
+            onScroll={(event) => {
+              const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+              followLatest.current = scrollHeight - scrollTop - clientHeight <= 48;
+            }}
+            className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain bg-slate-50/60 px-4 py-6 [scrollbar-gutter:stable] sm:px-7"
+            role="log"
+            tabIndex={0}
             aria-live="polite"
             aria-label="Cuộc hỏi đáp"
           >
             {messages.length === 0 ? (
-              <div className="grid min-h-[380px] place-items-center">
+              <div className="grid min-h-full place-items-center">
                 <div className="max-w-sm text-center">
                   <span className="mx-auto grid h-14 w-14 place-items-center rounded-lg bg-indigo-100 text-2xl text-brand">
                     ✦
@@ -462,14 +476,15 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
               {error}
             </p>
           )}
-          <form onSubmit={sendQuestion} className="border-t border-slate-100 bg-white p-4 sm:p-5">
-            {activeCourse && (
-              <label className="mb-3 flex items-center gap-2 text-sm font-medium text-brand">
+          <form onSubmit={sendQuestion} className="shrink-0 border-t border-slate-100 bg-white p-4 sm:p-5">
+            <div className="mb-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-brand">
                 <input type="checkbox" className="size-4 shrink-0 accent-indigo-600" checked={useGeneralKnowledge}
-                  disabled={isSending} onChange={(event) => setUseGeneralKnowledge(event.target.checked)} />
+                  disabled={isSending}
+                  onChange={(event) => setUseGeneralKnowledge(event.target.checked)} />
                 Giải thích thêm bằng kiến thức chung
               </label>
-            )}
+            </div>
             <label htmlFor="chat-question" className="sr-only">
               Câu hỏi về tài liệu đã chọn
             </label>

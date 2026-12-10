@@ -1,6 +1,6 @@
 # Báo cáo đồ án NoteWise
 
-Bản nháp để nhóm review ngày 28/11/2026 · Học phần CS2028 AI Product Development End to End
+Bản nháp cho học phần CS2028 AI Product Development End to End. Kết quả mới nhất của bản `main` nằm trong mục kiểm tra ngày 10/12/2026.
 
 NoteWise giúp sinh viên ôn bài từ tài liệu đã có. Sinh viên tải tài liệu, hỏi đáp kèm nguồn, làm quiz và xem phần cần học lại. Nhóm chọn một bài giảng tiếng Việt làm dữ liệu demo để kiểm tra câu trả lời, số trang trích dẫn, kết quả chấm và khả năng xem lại điểm.
 
@@ -52,3 +52,20 @@ Nhóm dùng AI trong hai vai trò. Codex hỗ trợ rà soát yêu cầu, chẩn
 3. Giải thích Gemini, backend và cơ sở dữ liệu đảm nhiệm phần nào.
 4. Trình bày lỗi trích dẫn trước và sau khi sửa, kèm kết quả test và giới hạn.
 5. Trình bày đóng góp từng thành viên và phần nhóm muốn cải tiến sau demo.
+
+## Kiểm tra bản main ngày 10/12/2026
+
+Commit `0420cf7` qua 73 bài kiểm thử backend, 35 bài Chromium, Ruff, frontend lint, kiểm tra TypeScript và build. Lượt tích hợp dùng PostgreSQL và Gemini thật đã đăng ký/đăng nhập, tải PDF, hỏi đáp đúng trang 2, xử lý câu hỏi ngoài tài liệu, nhập đề thiếu đáp án, chấm và đọc lại điểm 5/5. Ba lượt sinh đề AI từ PDF mẫu trả 502. Lượt chạy trên tiến trình backend mới nêu cụ thể đoạn trích do Gemini trả về không khớp với đoạn nguồn. Hướng dẫn thao tác và giới hạn kiểm chứng nằm trong [bản rà soát theo chương](./CS2028_AUDIT.md).
+
+### Minh chứng sử dụng AI khi bảo vệ
+
+Ví dụ cập nhật sau khi sửa tạo đề gồm câu prompt trước/sau, cách backend kiểm tra mã đoạn trích và kết quả trên Gemini thật. [Minh chứng prompt và cách trình bày](./AI_PROMPT_EVIDENCE.md)
+
+- **AI hỗ trợ phát triển.** Dẫn prompt Chương 3 để giải thích cách tạo và review PRD, rồi dẫn prompt Chương 4 để giải thích cách nhóm so sánh phương án thiết kế. Nêu người thực hiện và thay đổi nhóm đã duyệt cho từng ví dụ. [Prompt Chương 3](../NoteWise_Chapter3/prompts) · [Prompt Chương 4](../chapter-04-ai-for-product-design/prompts)
+- **AI trong sản phẩm.** Gemini tạo embedding và soạn câu trả lời hoặc đề. Backend chọn ngữ cảnh, đối chiếu nguồn, giữ đáp án đến lúc nộp và chấm theo đáp án đã lưu. Khi bảo vệ, mở ví dụ trích dẫn trước và sau khi sửa, rồi trình diễn câu hỏi về 14.000 đồng và mở trang 2. [Báo cáo demo](./demo/BAO_CAO_CHAY_DEMO.md)
+- **AI hỗ trợ review.** Open Code Review xác định tập tệp và quy tắc cho khoảng thay đổi. Codex đối chiếu mã với test và lượt chạy thật. Nêu lỗi sinh đề AI và điều kiện kiểm chứng lại sau khi có bản sửa. [Biên bản review và test](./CS2028_AUDIT.md#chương-7--open-code-review-và-finding-đã-đối-chiếu)
+
+
+## Phản hồi dùng thử và kiểm chứng giao diện ngày 10/12/2026
+
+Người dùng báo PDF ảnh không đọc được, tài liệu tải ở quiz khó tìm lại khi hỏi đáp và màn Hôm nay thiếu gợi ý sau khi nộp. Bản local bổ sung OCR cho trang chỉ có ảnh, hỗ trợ DOCX/TXT, dùng chung tài liệu giữa các màn hình và đưa nút mở đúng trang PDF lên lời giải quiz. PDF Toán 11 được OCR đủ 27 trang và chia 43 đoạn. Công thức vẫn cần đối chiếu bản gốc do OCR có thể nhận sai ký hiệu. Lượt chạy Chromium xác nhận Gemini thật tạo được 5 câu, nộp bài và mở PDF gốc. Một lượt riêng thất bại khi mô hình quá tải. [Kịch bản và điều kiện kiểm chứng](./CS2028_AUDIT.md)

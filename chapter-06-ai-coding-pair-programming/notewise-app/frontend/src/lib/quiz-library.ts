@@ -8,6 +8,7 @@ export interface QuizSummary {
   total_questions: number;
   created_at: string;
   latest_score: number | null;
+  latest_attempt_id?: string | null;
   document_id?: string;
   document_title?: string;
   course_name?: string | null;
@@ -38,6 +39,22 @@ export async function loadQuizLibrary(signal?: AbortSignal): Promise<QuizSummary
     throw new Error("Phản hồi danh sách quiz không hợp lệ.");
   }
   return payload;
+}
+
+export function hasCompletedReview(attemptId?: string | null) {
+  try {
+    return Boolean(attemptId && localStorage.getItem("notewise.review." + attemptId));
+  } catch {
+    return false;
+  }
+}
+
+export function completeReview(attemptId?: string | null) {
+  try {
+    if (attemptId) localStorage.setItem("notewise.review." + attemptId, "1");
+  } catch {
+    // The current result still works when browser storage is unavailable.
+  }
 }
 
 export function missedQuestions(quiz: QuizSummary) {

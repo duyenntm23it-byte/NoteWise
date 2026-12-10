@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID
+from zipfile import ZipFile
 
+from docx import Document as WordDocument
+from docx.table import Table
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from sqlalchemy import func, select
@@ -19,6 +22,7 @@ from app.services.embeddings import (
     EmbeddingServiceUnavailable,
     validate_embedding_dimensions,
 )
+from app.services.pdf_ocr import read_scanned_pages
 from app.services.study import get_owned_course
 
 CHUNK_SIZE = 1000
@@ -90,17 +94,46 @@ def extract_document_pages(file_type: str, content: bytes) -> list[tuple[int | N
         except UnicodeDecodeError as exc:
             raise DocumentTextError("Text files must use UTF-8 encoding.") from exc
         pages = [(None, text)]
+    elif file_type == "docx":
+        try:
+            with ZipFile(BytesIO(content)) as archive:
+                entries = archive.infolist()
+                if len(entries) > 2000 or sum(item.file_size for item in entries) > 75 * 1024**2:
+                    raise ValueError("DOCX exceeds the expanded document size limit.")
+                if "word/document.xml" not in archive.namelist():
+                    raise ValueError("Missing Word document.")
+            document = WordDocument(BytesIO(content))
+            blocks = []
+            for block in document.iter_inner_content():
+                if isinstance(block, Table):
+                    blocks.extend(" | ".join(cell.text for cell in row.cells) for row in block.rows)
+                else:
+                    blocks.append(block.text)
+            pages = [(None, "\n".join(blocks))]
+        except Exception as exc:
+            raise DocumentTextError("The uploaded DOCX could not be read.") from exc
     elif file_type == "pdf":
         try:
             reader = PdfReader(BytesIO(content), strict=True)
             pages = [
-                (index + 1, page.extract_text() or "")
-                for index, page in enumerate(reader.pages)
+                (index + 1, page.extract_text() or "") for index, page in enumerate(reader.pages)
             ]
+            scanned = [
+                index for index, (_, text) in enumerate(pages)
+                if not text.strip() and len(reader.pages[index].images) > 0
+            ]
+            if scanned:
+                recovered = read_scanned_pages(content, scanned)
+                pages = [
+                    (number, recovered.get(index, text))
+                    for index, (number, text) in enumerate(pages)
+                ]
+        except RuntimeError as exc:
+            raise DocumentTextError(str(exc)) from exc
         except (PdfReadError, ValueError, OSError) as exc:
             raise DocumentTextError("The uploaded PDF could not be read.") from exc
     else:
-        raise DocumentTextError("Only PDF and TXT files are supported.")
+        raise DocumentTextError("Only PDF, DOCX and TXT files are supported.")
 
     if not any(text.strip() for _, text in pages):
         raise DocumentTextError("The document contains no extractable text.")
@@ -151,7 +184,7 @@ async def process_document(
     embedding_service: EmbeddingService,
 ) -> list[DocumentChunk]:
     try:
-        pages = extract_document_pages(document.file_type, file_content)
+        pages = await asyncio.to_thread(extract_document_pages, document.file_type, file_content)
         chunks = build_chunks(pages)
         embeddings = await embedding_service.embed_documents([chunk.content for chunk in chunks])
         validate_embedding_dimensions(embeddings, len(chunks))

@@ -1,6 +1,8 @@
 import json
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,13 +18,14 @@ from app.main import app
 from app.models.base import Base
 from app.models.document import Document, DocumentChunk
 from app.models.user import User
-from app.schemas.quiz import (
-    GeminiQuestionSchema,
-    GeminiQuizSchema,
-    GeneratedQuestion,
-)
+from app.schemas.quiz import GeminiQuizSchema
 from app.services.quiz_import import parse_import_pages
-from app.services.quizzes import GeminiQuizGenerator, QuizExcerpt, get_quiz_generator
+from app.services.quizzes import (
+    GeminiQuizGenerator,
+    InvalidQuizOutput,
+    QuizExcerpt,
+    get_quiz_generator,
+)
 from app.services.rag import AnswerProviderError
 
 
@@ -54,17 +57,23 @@ class FakeQuizGenerator:
         self.outputs = outputs or []
         self.call_count = 0
         self.contexts: list[list[QuizExcerpt]] = []
+        self.feedback: list[str | None] = []
 
-    async def generate(self, context: list[QuizExcerpt], num_questions: int) -> object:
+    async def generate(
+        self, context: list[QuizExcerpt], num_questions: int, *, feedback: str | None = None
+    ) -> object:
         self.call_count += 1
         self.contexts.append(context)
+        self.feedback.append(feedback)
         if self.outputs:
             return self.outputs.pop(0)
         return generated_quiz(num_questions)
 
 
 class FailingQuizGenerator:
-    async def generate(self, context: list[QuizExcerpt], num_questions: int) -> object:
+    async def generate(
+        self, context: list[QuizExcerpt], num_questions: int, *, feedback: str | None = None
+    ) -> object:
         raise AnswerProviderError("The quiz provider could not generate this quiz.")
 
 
@@ -414,6 +423,9 @@ async def test_generate_ten_questions_after_one_invalid_output(quiz_client) -> N
     assert response.json()["total_questions"] == 10
     assert len(response.json()["questions"]) == 10
     assert generator.call_count == 2
+    assert generator.feedback == [
+        None, "The quiz provider returned the wrong number of questions."
+    ]
 
 
 @pytest.mark.asyncio
@@ -626,9 +638,35 @@ def test_gemini_response_schema_has_no_unsupported_keywords() -> None:
     assert "additionalProperties" not in schema_text
 
 
-def test_gemini_schema_matches_strict_schema_fields() -> None:
-    # Hai schema phải luôn có cùng các trường, tránh lệch khi sửa một bên
-    assert set(GeminiQuestionSchema.model_fields) == set(GeneratedQuestion.model_fields)
+@pytest.mark.asyncio
+async def test_gemini_source_ids_resolve_to_original_text(monkeypatch) -> None:
+    question = generated_quiz(count=1)["questions"][0]
+    question.pop("citations")
+    provider = AsyncMock(return_value=SimpleNamespace(
+        text=json.dumps({"questions": [{**question, "source_ids": [2, 1]}]})
+    ))
+    generator = GeminiQuizGenerator(None)
+    monkeypatch.setattr(generator._answer_service, "generate_structured", provider)
+    excerpts = [
+        QuizExcerpt(7, 0, 1, "Original\n supporting text."),
+        QuizExcerpt(8, 1, 2, "Another source."),
+    ]
+
+    quiz = await generator.generate(excerpts, 1, feedback="Use a supporting source.")
+
+    assert [citation.model_dump() for citation in quiz.questions[0].citations] == [
+        {"excerpt_number": 8, "quote": "Another source."},
+        {"excerpt_number": 7, "quote": "Original supporting text."},
+    ]
+    prompt = provider.await_args.args[0]
+    assert "Use a supporting source." in prompt
+    assert "Source ID 2" in prompt
+
+    provider.return_value = SimpleNamespace(
+        text=json.dumps({"questions": [{**question, "source_ids": [99]}]})
+    )
+    with pytest.raises(InvalidQuizOutput, match="only source IDs"):
+        await generator.generate(excerpts, 1)
 
 
 def test_import_reads_inline_answer_without_appending_it_to_option_d() -> None:
@@ -767,7 +805,7 @@ async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
         assert assigned.status_code == 200
 
     class MultiGenerator(FakeQuizGenerator):
-        async def generate(self, context, num_questions):
+        async def generate(self, context, num_questions, *, feedback=None):
             result = await super().generate(context, num_questions)
             second_citation = {
                 "excerpt_number": context[-1].excerpt_number,

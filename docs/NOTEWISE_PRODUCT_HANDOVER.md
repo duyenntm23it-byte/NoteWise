@@ -1,5 +1,7 @@
 # Bàn giao sản phẩm NoteWise sau 10 bài
 
+Đợt kiểm tra `main` ngày 10/12/2026 đã xác nhận hỏi đáp có nguồn, nhập đề PDF thiếu đáp án, chấm và đọc lại điểm. Luồng AI tạo đề từng trả 502 trên PDF demo. Bản sửa local cùng ngày đã tạo thành công 3/3 lượt với PDF này và một lượt hai PDF. Khởi động lại FastAPI từ bản đã sửa trước khi trình chiếu. [Minh chứng prompt và cách chạy lại](./AI_PROMPT_EVIDENCE.md)
+
 NoteWise giúp sinh viên biến PDF thành đề luyện, làm bài và nhận điểm ngay khi nộp. Ví dụ xuyên suốt là sinh viên ôn Kinh tế chính trị từ slide từng chương và đề cũ. Bản nộp ưu tiên chấm ngay, ôn câu sai, rồi mở nguồn đối chiếu.
 
 ## Hai cách có bộ đề

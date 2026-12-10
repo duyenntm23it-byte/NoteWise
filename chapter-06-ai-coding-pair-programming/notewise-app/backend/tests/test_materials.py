@@ -157,6 +157,16 @@ async def test_upload_txt_chunks_and_embeds_material(material_client) -> None:
     assert document["status"] == "ready"
     assert document["chunk_count"] >= 2
 
+    transcript = await client.get(f'/api/v1/materials/{document["id"]}/transcript')
+    assert transcript.status_code == 200
+    chunks = transcript.json()
+    assert [chunk["chunk_index"] for chunk in chunks] == list(range(document["chunk_count"]))
+    assert chunks[0]["content"].startswith("This is a useful learning note.")
+
+    other_document = await create_other_users_document()
+    private = await client.get(f"/api/v1/materials/{other_document}/transcript")
+    assert private.status_code == 404
+
 
 @pytest.mark.asyncio
 async def test_material_list_contains_only_owner_documents(material_client) -> None:
@@ -206,7 +216,7 @@ async def test_upload_rejects_unsupported_file_type(material_client) -> None:
 
     response = await client.post(
         "/api/v1/materials/upload",
-        files={"file": ("notes.docx", b"not supported", "application/octet-stream")},
+        files={"file": ("notes.xlsx", b"not supported", "application/octet-stream")},
     )
 
     assert response.status_code == 415

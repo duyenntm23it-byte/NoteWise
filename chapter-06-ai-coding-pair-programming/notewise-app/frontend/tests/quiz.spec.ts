@@ -49,6 +49,7 @@ const documents = [
 ];
 
 const quizAttempt = {
+  attempt_id: "test-attempt",
   score: 1,
   total: 5,
   results: questions.map((question, index) => ({
@@ -60,8 +61,8 @@ const quizAttempt = {
     correct_answer: 0,
     is_correct: index === 0,
     explanation: index === 1 ? "Theo câu 33 trong đề gốc." : `Explanation for question ${index + 1}.`,
-    source_document_title: "Biology notes.pdf",
-    source_document_id: index < 2 ? documentId : null,
+    source_document_title: index === 2 ? "Notes.docx" : "Biology notes.pdf",
+    source_document_id: index < 3 ? documentId : null,
     source_chunk_index: [0, 1, 2, null, null][index],
     source_page_number: [4, 4, null, null, null][index],
     citations: index === 0 ? [
@@ -88,6 +89,12 @@ function quizApi(submitResponse: MockResponse = { status: 200, body: quizAttempt
     if (url.pathname === `/api/v1/quizzes/${quizId}/latest-attempt` && method === "GET") {
       return { status: 200, body: quizAttempt };
     }
+    if (url.pathname === `/api/v1/materials/${documentId}/transcript`) return { status: 200, body: [
+      { chunk_index: 0, content: "Introduction. ".repeat(500) },
+      { chunk_index: 2, content: "Exact Word source." },
+      { chunk_index: 3, content: "Following text. ".repeat(200) },
+    ] };
+    if (url.pathname === `/api/v1/materials/${documentId}/pdf`) return { status: 200 };
     if (url.pathname === `/api/v1/materials/${documentId}/source`) {
       expect(url.searchParams.get("page_number")).toBe("4");
       return { status: 200, body: [
@@ -143,23 +150,19 @@ test("lists quizzes, navigates questions, submits and reviews the result", async
   await expect(page.getByText("Bạn đã chọn")).toHaveCount(2);
   await expect(page.getByText("Đáp án đúng").first()).toBeVisible();
   await expect(page.getByText("Explanation for question 1.")).toBeVisible();
-  await expect(page.getByText("Nguồn ·").first()).toBeVisible();
-  await page.locator("summary").getByText("Xem nguồn", { exact: true }).click();
-  for (const [number, quote] of [[4, "First supporting sentence."], [7, "Second supporting sentence."]]) {
-    const citation = page.getByRole("listitem").filter({ hasText: String(quote) });
-    await expect(citation.locator("strong")).toHaveText(`Trang ${number}`);
-    await expect(citation.locator("blockquote")).toHaveText(`“${quote}”`);
-  }
-  await page.getByText("Ẩn nguồn", { exact: true }).click();
-  await expect(page.getByText("First supporting sentence.", { exact: false })).toBeHidden();
-  await page.getByRole("button", { name: "Xem nguồn", exact: true }).click();
-  await expect(page.getByText(/Câu 33\. Câu được dẫn/)).toHaveText(
-    "Câu 33. Câu được dẫn. A. Lựa chọn thứ nhất B. Lựa chọn thứ hai C. Lựa chọn thứ ba D. Lựa chọn thứ tư",
-  );
-  await expect(page.getByText(/Nội dung trước|Nội dung sau|Nội dung khác/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Ẩn nguồn", exact: true }).click();
-  await expect(page.getByText(/Câu 33\. Câu được dẫn/)).toBeHidden();
-  await expect(page.getByText(/Đoạn 3/)).toBeVisible();
+  const source = page.getByRole("button", { name: "Trang 4", exact: true }).first();
+  await source.click();
+  await expect(page.getByRole("link", { name: "Mở trang 4 trong tab mới" })).toHaveAttribute("href", /^blob:.*#page=4$/);
+  await expect(page.getByText("First supporting sentence.")).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Tài liệu nguồn" }).locator("iframe")).toHaveAttribute("src", /^blob:.*#page=4$/);
+  await page.getByRole("button", { name: "Đóng nguồn" }).click();
+  await expect(page.getByRole("link", { name: "Mở trang 4 trong tab mới" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Đoạn 3", exact: true }).click();
+  const wordSource = page.getByRole("complementary", { name: "Tài liệu nguồn" });
+  const selected = wordSource.getByText("Exact Word source.");
+  await expect(selected).toHaveAttribute("aria-current", "location");
+  await expect(selected).toBeInViewport();
+  expect(await selected.evaluate((element) => element.parentElement?.scrollTop ?? 0)).toBeGreaterThan(0);
   await expect(page.getByText("Chưa trả lời").first()).toBeVisible();
 });
 
@@ -316,7 +319,7 @@ test("Hôm nay opens the exact missed questions from a saved deck on mobile", as
     }
     if (url.pathname === "/api/v1/quizzes/") {
       return { status: 200, body: [
-        { ...quizSummaries[0], latest_score: 1 },
+        { ...quizSummaries[0], latest_score: 1, latest_attempt_id: quizAttempt.attempt_id },
         { ...quizSummaries[0], id: "old-practice", title: "Bài luyện theo trang", kind: "practice", latest_score: 0 },
         { ...quizSummaries[0], id: "legacy-practice", title: "Bài luyện cũ", kind: "legacy", total_questions: 3, latest_score: 0 },
       ] };
@@ -330,13 +333,20 @@ test("Hôm nay opens the exact missed questions from a saved deck on mobile", as
   await page.evaluate(() => { Math.random = () => 0.99; });
   await expect(page.getByText("Bài luyện theo trang")).toHaveCount(0);
   await expect(page.getByText("Bài luyện cũ")).toHaveCount(0);
-  await page.getByRole("link", { name: "Làm lại 4 câu" }).click();
+  await page.getByRole("link", { name: "Ôn lại 4 câu sai" }).click();
   await expect(page).toHaveURL(/review=.*&course=biology$/);
   await expect(page.getByRole("heading", { name: "Question 2?" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Đến câu 5" })).toHaveCount(0);
   await page.getByRole("button", { name: "Đến câu 4" }).click();
   await expect(page.getByRole("heading", { name: "Question 5?" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  for (const [index, question] of questions.slice(1).entries()) {
+    await page.getByRole("button", { name: "Đến câu " + (index + 1) }).click();
+    await page.getByText(question.options[0], { exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Nộp bài", exact: true }).click();
+  await page.getByRole("navigation", { name: "Điều hướng chính" }).getByRole("link", { name: "Hôm nay" }).click();
+  await expect(page.getByRole("heading", { name: "Đã ôn xong các câu sai" })).toBeVisible();
 });
 
 test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
@@ -491,7 +501,7 @@ test("uploads and previews a PDF from the import dialog within its course", asyn
   await page.goto("/dashboard/quiz?course=biology");
   await page.getByRole("button", { name: "Nhập đề có sẵn" }).click();
   const preview = page.waitForRequest((request) => request.url().endsWith("/quizzes/import/preview"));
-  await page.getByLabel("Tải PDF từ máy").setInputFiles({
+  await page.getByLabel("Tải PDF đề có sẵn").setInputFiles({
     name: "Đề mới.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-test"),
   });
   expect((await preview).postDataJSON()).toEqual({ document_id: "new-exam" });

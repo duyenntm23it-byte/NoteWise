@@ -203,7 +203,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
           {assigned.length === 0 ? (
             <div className="rounded-lg border border-dashed border-indigo-200 bg-white p-7 text-center">
               <p className="font-bold">Môn này chưa có tài liệu</p>
-              <p className="mt-2 text-sm text-slate-600">Tải lên PDF hoặc TXT tối đa 20 MB, hoặc thêm tệp đã có.</p>
+              <p className="mt-2 text-sm text-slate-600">Tải lên PDF, DOCX hoặc TXT tối đa 20 MB, hoặc thêm tệp đã có.</p>
             </div>
           ) : (
             <ul className="space-y-3">
@@ -217,7 +217,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
                       <div className="min-w-0">
                         <p className="break-words font-semibold">{material.title}</p>
                         <span className={`mt-1 inline-block rounded px-2 py-0.5 font-label text-xs font-semibold ${status?.color ?? "bg-slate-100 text-slate-700"}`}>{status?.label ?? "Chưa rõ trạng thái"}</span>
-                        {material.status === "failed" && <p className="mt-1 text-xs text-rose-700">Tải lại PDF có văn bản hoặc thử tệp TXT.</p>}
+                        {material.status === "failed" && <p className="mt-1 text-xs text-rose-700">Kiểm tra định dạng tệp rồi thử tải lại.</p>}
                       </div>
                     </div>
                     <div className="flex w-full flex-wrap items-center gap-3 text-sm lg:w-auto">

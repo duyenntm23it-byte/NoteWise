@@ -4,6 +4,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 
+class DocumentSourceChunk(BaseModel):
+    chunk_index: int
+    content: str
+
+
 class DocumentRead(BaseModel):
     id: UUID
     title: str

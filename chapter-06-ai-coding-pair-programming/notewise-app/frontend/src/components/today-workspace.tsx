@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { isFullDeck, loadQuizLibrary, missedQuestions, quizLibraryHref, quizReviewHref, type QuizSummary } from "@/lib/quiz-library";
+import { hasCompletedReview, isFullDeck, loadQuizLibrary, missedQuestions, quizLibraryHref, quizReviewHref, type QuizSummary } from "@/lib/quiz-library";
 import { buttonClass, examCountdown, localDay, panelClass, studyRequest, titleClass, type Course, type CourseList } from "@/lib/study";
 
 export function TodayWorkspace() {
@@ -44,12 +44,16 @@ export function TodayWorkspace() {
   }, [refresh]);
 
   const courseById = new Map(courses?.map((course) => [course.id, course]));
-  const reviewDecks = quizzes
+  const submitted = quizzes.filter((quiz) => isFullDeck(quiz) && quiz.latest_score !== null);
+  const completed = submitted.find((quiz) => hasCompletedReview(quiz.latest_attempt_id));
+  const perfect = submitted.find((quiz) => missedQuestions(quiz) === 0);
+  const reviewDecks = submitted
     .map((quiz) => ({ quiz, missed: missedQuestions(quiz), course: courseById.get(quiz.course_id ?? "") }))
-    .filter(({ quiz, missed, course }) => isFullDeck(quiz) && missed > 0 &&
-      (!course?.exam_date || course.exam_date >= today))
-    .sort((left, right) => (left.course?.exam_date ?? "9999").localeCompare(right.course?.exam_date ?? "9999") ||
-      right.missed - left.missed);
+    .filter(({ quiz, missed }) => missed > 0 && !hasCompletedReview(quiz.latest_attempt_id))
+    .sort((left, right) => {
+      const priority = (date?: string | null) => !date ? "9998" : date < today ? "9999" : date;
+      return priority(left.course?.exam_date).localeCompare(priority(right.course?.exam_date)) || right.missed - left.missed;
+    });
   const [first, ...remaining] = reviewDecks.slice(0, 4);
 
   return (
@@ -67,7 +71,7 @@ export function TodayWorkspace() {
         </div>
       )}
       {!loading && first && (
-        <div className={`grid items-start gap-5 ${remaining.length ? "xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
+        <div className={`grid max-w-4xl items-start gap-5 ${remaining.length ? "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}>
           <article className={`${panelClass} min-w-0 border-t-4 border-t-accent p-5 sm:p-7`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-label text-xs font-bold uppercase tracking-wider text-accent">Ưu tiên hàng đầu</p>
@@ -80,8 +84,7 @@ export function TodayWorkspace() {
               <p className="mt-1 leading-6">Lượt làm đề gần nhất đúng {first.quiz.latest_score}/{first.quiz.total_questions} câu.</p>
             </div>
             <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
-              <Link href={quizReviewHref(first.quiz)} className={buttonClass}>Làm lại {first.missed} câu <span aria-hidden>→</span></Link>
-              <Link href={quizLibraryHref()} className="text-sm font-semibold text-brand hover:underline">Mở kho đề</Link>
+              <Link href={quizReviewHref(first.quiz)} className={`${buttonClass} today-review-action`}>Ôn lại {first.missed} câu sai <span aria-hidden>→</span></Link>
             </div>
           </article>
           {remaining.length > 0 && (
@@ -100,12 +103,15 @@ export function TodayWorkspace() {
         </div>
       )}
       {!loading && !first && courses && (
-        <section className={`${panelClass} border-t-4 border-t-accent p-6 sm:p-8`}>
-          <h2 className="text-xl font-bold">{quizzes.length ? "Hôm nay chưa có bộ đề cần ôn" : "Bắt đầu với bộ đề đầu tiên"}</h2>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">{quizzes.length
-            ? "Mở kho đề để chọn bộ đề muốn làm."
-            : "Tạo đề từ bài giảng hoặc nhập một đề có sẵn."}</p>
-          <Link href={quizzes.length ? quizLibraryHref() : "/dashboard/quiz?new=1"} className={`mt-5 ${buttonClass}`}>{quizzes.length ? "Mở kho đề" : "Tạo bộ đề"}</Link>
+        <section className={`${panelClass} max-w-xl border-l-4 border-l-accent p-6`}>
+          <h2 className="text-xl font-bold">{completed ? "Đã ôn xong các câu sai" : perfect ? "Bạn đã làm đúng hết" : "Bạn chưa nộp bộ đề nào"}</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">{completed
+            ? `Bạn đã ôn xong ${missedQuestions(completed)} câu sai trong bộ đề ${completed.title}.`
+            : perfect ? `Bạn làm đúng ${perfect.latest_score}/${perfect.total_questions} câu trong lượt gần nhất của bộ đề ${perfect.title}.`
+            : "Sau khi nộp bài, các câu sai sẽ xuất hiện ở đây để bạn ôn lại."}</p>
+          <Link href={quizzes.length ? quizLibraryHref() : "/dashboard/quiz?new=1"} className={`mt-5 ${buttonClass}`}>
+            {submitted.length ? "Luyện thêm" : quizzes.length ? "Chọn bộ đề" : "Tạo bộ đề đầu tiên"}
+          </Link>
         </section>
       )}
     </>

@@ -35,17 +35,12 @@ class QuizGenerateRequest(BaseModel):
 # Không dùng extra="forbid" hay StrictInt ở đây: Gemini không hỗ trợ
 # "additionalProperties" và sẽ trả lỗi 400. Kết quả trả về luôn được
 # validate lại bằng GeneratedQuiz (chặt) bên dưới.
-class GeminiQuizCitation(BaseModel):
-    excerpt_number: int
-    quote: str
-
-
 class GeminiQuestionSchema(BaseModel):
     question_text: str
     options: list[str] = Field(description="Exactly four distinct answer options.")
     correct_answer: int = Field(description="Zero-based index (0 to 3) of the correct option.")
     explanation: str
-    citations: list[GeminiQuizCitation]
+    source_ids: list[int] = Field(description="IDs of 1 to 5 supplied source segments.")
 
 
 class GeminiQuizSchema(BaseModel):
@@ -122,6 +117,7 @@ class QuizSummary(BaseModel):
     total_questions: int
     created_at: datetime
     latest_score: int | None
+    latest_attempt_id: UUID | None = None
     document_id: UUID
     document_title: str
     course_id: UUID | None
@@ -169,6 +165,7 @@ class QuizQuestionResult(BaseModel):
 
 
 class QuizAttemptRead(BaseModel):
+    attempt_id: UUID | None = None
     score: int
     total: int
     results: list[QuizQuestionResult]

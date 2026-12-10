@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +14,7 @@ from app.core.config import settings
 from app.core.db import get_db_session
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.models.user import User
-from app.schemas.material import DocumentRead
+from app.schemas.material import DocumentRead, DocumentSourceChunk
 from app.schemas.study import ReviewSource
 from app.services.documents import (
     DocumentEmbeddingError,
@@ -42,10 +43,10 @@ def _safe_upload_title(filename: str | None) -> tuple[str, str]:
         )
     name = Path(filename.replace("\\", "/")).name.strip()
     suffix = Path(name).suffix.lower()
-    if suffix not in {".pdf", ".txt"}:
+    if suffix not in {".pdf", ".docx", ".txt"}:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Only PDF and TXT files are supported.",
+            detail="Only PDF, DOCX and TXT files are supported.",
         )
     title = name[:255]
     return title, suffix[1:]
@@ -190,6 +191,52 @@ async def read_source(
     if not excerpts:
         raise HTTPException(status_code=404, detail="Source not found.")
     return excerpts
+
+
+@router.get("/{document_id}/transcript", response_model=list[DocumentSourceChunk])
+async def read_transcript(
+    document_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[DocumentSourceChunk]:
+    rows = await session.execute(
+        select(DocumentChunk.chunk_index, DocumentChunk.content)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            Document.id == document_id,
+            Document.user_id == current_user.id,
+            Document.status == DocumentStatus.READY.value,
+        )
+        .order_by(DocumentChunk.chunk_index)
+    )
+    chunks = [DocumentSourceChunk(chunk_index=index, content=text) for index, text in rows]
+    if not chunks:
+        raise HTTPException(status_code=404, detail="Document text not found.")
+    return chunks
+
+
+@router.get("/{document_id}/pdf", response_class=FileResponse)
+async def read_pdf(
+    document_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> FileResponse:
+    document = await session.scalar(
+        select(Document).where(
+            Document.id == document_id,
+            Document.user_id == current_user.id,
+            Document.file_type == "pdf",
+            Document.status == DocumentStatus.READY.value,
+        )
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="PDF not found.")
+    path = Path(document.file_path)
+    if not await asyncio.to_thread(path.is_file):
+        raise HTTPException(status_code=404, detail="PDF not found.")
+    return FileResponse(
+        path, media_type="application/pdf", headers={"Cache-Control": "private, no-store"}
+    )
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

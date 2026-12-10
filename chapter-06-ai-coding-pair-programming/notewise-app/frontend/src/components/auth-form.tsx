@@ -58,10 +58,10 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
               <label className="grid gap-2 text-sm font-medium" htmlFor="password">
                 Mật khẩu
                 <input id="password" name="password" type="password" autoComplete={isRegister ? "new-password" : "current-password"}
-                  required minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)}
+                  required minLength={isRegister ? 6 : undefined} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)}
                   aria-describedby={isRegister ? "password-help" : undefined} className={inputClass} />
               </label>
-              {isRegister && <p className="mt-2 text-xs text-slate-600" id="password-help">Dùng ít nhất 12 ký tự.</p>}
+              {isRegister && <p className="mt-2 text-xs text-slate-600" id="password-help">Dùng ít nhất 6 ký tự.</p>}
             </div>
             {error && <p role="alert" className="rounded-md bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
             <button type="submit" disabled={isSubmitting || isLoading}

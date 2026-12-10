@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { ThemeSwitch } from "@/components/theme-switch";
 import { AuthProvider } from "@/components/auth-provider";
 import "@fontsource/be-vietnam-pro/400.css";
 import "@fontsource/be-vietnam-pro/500.css";
@@ -32,8 +33,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="vi">
+    <html lang="vi" suppressHydrationWarning>
       <body>
+        <ThemeSwitch />
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

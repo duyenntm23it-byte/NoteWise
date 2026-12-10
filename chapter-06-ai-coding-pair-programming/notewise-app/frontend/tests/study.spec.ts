@@ -59,7 +59,7 @@ test("course upload returns to that course and opens a quiz for the uploaded fil
     name: "SQL.txt", mimeType: "text/plain", buffer: Buffer.from("Tables and joins"),
   });
   await expect(page).toHaveURL(/\/dashboard\/courses\?course=sql$/);
-  await expect(page.getByRole("link", { name: "Hỏi đáp AI" })).toHaveAttribute(
+  await expect(page.getByRole("listitem").getByRole("link", { name: "Hỏi đáp AI" })).toHaveAttribute(
     "href", "/dashboard/chat?document=sql-file&course=sql",
   );
   await page.getByRole("link", { name: "Tạo quiz" }).click();
@@ -175,4 +175,82 @@ test("old links still open the selected source in the correct course on mobile",
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await tabs.getByRole("link", { name: "Tiến độ" }).click();
   await expect(page.getByText("1/3 câu đúng")).toBeVisible();
+});
+
+test("chat shows the knowledge setting and scrolls long answers inside the transcript", async ({ page }) => {
+  const course = { id: "history", name: "Lịch sử", exam_date: null, daily_minutes: 15 };
+  const file = { id: "lesson", title: "Lịch sử.txt", course_id: course.id, status: "ready", chunk_count: 3 };
+  const answer = "Nội dung trả lời dài. ".repeat(180);
+  await mockApi(page, (url) => {
+    if (url.pathname === "/api/v1/auth/me") return authMeResponse();
+    if (url.pathname === "/api/v1/courses/") return { status: 200, body: { courses: [course], materials: [file] } };
+    if (url.pathname === "/api/v1/materials/") return { status: 200, body: [file] };
+    if (url.pathname === "/api/v1/rag/query") return { status: 200, body: {
+      answer, citations: [], general_knowledge: "Thông tin bổ sung",
+    } };
+    return notFoundResponse();
+  });
+  await page.goto("/dashboard/chat");
+  const knowledge = page.getByRole("checkbox", { name: "Giải thích thêm bằng kiến thức chung" });
+  await expect(knowledge).toBeVisible();
+  await expect(knowledge).toBeEnabled();
+  await expect(knowledge).not.toBeChecked();
+  await knowledge.check();
+
+  const question = page.getByRole("textbox", { name: "Câu hỏi về tài liệu đã chọn" });
+  await question.fill("Vì sao sự kiện này quan trọng?");
+  const request = page.waitForRequest((request) => request.url().endsWith("/rag/query") && request.method() === "POST");
+  await page.getByRole("button", { name: "Gửi câu hỏi" }).click();
+  expect((await request).postDataJSON()).toMatchObject({ document_ids: [file.id], use_general_knowledge: true });
+  expect((await request).postDataJSON()).not.toHaveProperty("course_id");
+
+  const transcript = page.getByRole("log", { name: "Cuộc hỏi đáp" });
+  await expect(transcript.getByText("Thông tin bổ sung")).toBeVisible();
+  await expect.poll(() => transcript.evaluate((node) =>
+    node.scrollHeight > node.clientHeight && node.scrollTop > 0,
+  )).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(question).toBeInViewport();
+});
+
+test("light and dark palettes keep navigation and review controls readable", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await mockApi(page, (url) => {
+    if (url.pathname === "/api/v1/auth/me") return authMeResponse();
+    if (url.pathname === "/api/v1/courses/") return { status: 200, body: { courses: [], materials: [] } };
+    if (url.pathname === "/api/v1/quizzes/") return { status: 200, body: [{
+      id: "deck", title: "Đề ôn thử", kind: "exam", total_questions: 5, latest_score: 2,
+      created_at: "2026-12-10T00:00:00Z",
+    }] };
+    return notFoundResponse();
+  });
+
+  await page.goto("/dashboard");
+  const nav = page.getByRole("navigation", { name: "Điều hướng chính" });
+  const materials = nav.getByRole("link", { name: "Tài liệu" });
+  const today = nav.getByRole("link", { name: "Hôm nay" });
+  const review = page.getByRole("link", { name: /Ôn lại 3 câu sai/ });
+
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(248, 247, 242)");
+  await expect(review).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(review).toHaveCSS("background-image", /linear-gradient.*rgb\(37, 87, 138\).*rgb\(19, 101, 109\)/);
+  await materials.hover();
+  await expect(materials).toHaveCSS("color", "rgb(33, 61, 92)");
+
+  await page.getByRole("button", { name: "Tối", exact: true }).click();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(13, 23, 39)");
+  await expect(today).toHaveCSS("background-color", "rgb(33, 61, 92)");
+  await materials.hover();
+  await expect(materials).toHaveCSS("background-color", "rgb(27, 50, 74)");
+  await expect(materials).toHaveCSS("color", "rgb(241, 246, 252)");
+  await expect(materials.locator("svg")).toHaveCSS("stroke", "rgb(241, 246, 252)");
+  await page.mouse.move(500, 10);
+  await nav.getByRole("link", { name: "Môn học" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(materials).toBeFocused();
+  await expect(materials).toHaveCSS("outline-color", "rgb(145, 199, 245)");
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Sáng", exact: true })).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(13, 23, 39)");
 });

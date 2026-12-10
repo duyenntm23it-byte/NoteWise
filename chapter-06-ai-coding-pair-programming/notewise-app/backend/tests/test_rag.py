@@ -522,3 +522,22 @@ async def test_course_chat_scopes_documents_history_and_opt_in(rag_client) -> No
     other_id = next(item["id"] for item in other.json()["materials"] if item["course_id"] is None)
     reply = await client.post("/api/v1/rag/query", json={**request, "document_ids": [other_id]})
     assert reply.status_code == 404
+
+@pytest.mark.asyncio
+async def test_general_knowledge_without_a_course_or_documents(rag_client) -> None:
+    client, _, _, answer_service = rag_client
+    response = await client.post(
+        "/api/v1/rag/query",
+        json={
+            "question": "What is active recall?",
+            "document_ids": [],
+            "use_general_knowledge": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["general_knowledge"] == "Example from general knowledge."
+    assert response.json()["citations"] == []
+    assert answer_service.context == []
+    assert answer_service.scope is not None
+    assert answer_service.scope.name is None

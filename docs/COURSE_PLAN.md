@@ -16,6 +16,8 @@ Nguồn là đề cương đính kèm, mục 4, 6, 7 và 10. Trong đề cương
 
 ## Áp dụng tài liệu mẫu của thầy
 
+Bản đối chiếu ngày 10/12/2026 dựa trên đề cương gốc mục 4, 6, 7 và 10 cùng thư mục Samples. Đề cương ghi Chương 1–9 và thi kết thúc. Mini Capstone là Chương 10 trong bộ Samples. Mục 3 cho phép lựa chọn hoặc xây dựng mô hình. Chương 7 đánh giá quy trình review mã có AI hỗ trợ, Chương 8 đánh giá thiết kế và thực thi kiểm thử. [Đối chiếu từng chương và công cụ đã chạy](./CS2028_AUDIT.md)
+
 TaskFlow là ví dụ đi xuyên suốt từ ý tưởng đến bàn giao. Mỗi bước giữ lại đầu ra để gắn trực tiếp vào chat sau. Nhóm có thể dùng đúng phương pháp này cho NoteWise từ bối cảnh, PRD và tiêu chí chấp nhận đến thiết kế, kiến trúc, code, review, test và release. [README mẫu TaskFlow](https://docs.google.com/document/d/1--bZ9T5WSHN0G2Xee-rzB0tq2_cQ0jJV/edit)
 
 - **Chương 7** ghi nhận vấn đề đã kiểm tra, mức ảnh hưởng, quyết định sửa hoặc hoãn và bằng chứng trước/sau khi thay đổi. [Hướng dẫn review và refactoring](https://docs.google.com/document/d/1u9Ivdbf8yZ6MuIq4IdEBl_G_EGxFNZBL/edit)

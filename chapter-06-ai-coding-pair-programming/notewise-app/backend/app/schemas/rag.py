@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatTurn(BaseModel):
@@ -16,12 +16,6 @@ class RagQuery(BaseModel):
     course_id: UUID | None = None
     use_general_knowledge: bool = False
     history: list[ChatTurn] = Field(default_factory=list, max_length=6)
-
-    @model_validator(mode="after")
-    def general_knowledge_requires_course(self) -> "RagQuery":
-        if self.use_general_knowledge and self.course_id is None:
-            raise ValueError("Choose a course to use general knowledge.")
-        return self
 
     @field_validator("question")
     @classmethod

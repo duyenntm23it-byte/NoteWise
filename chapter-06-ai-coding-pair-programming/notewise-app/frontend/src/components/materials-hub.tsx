@@ -13,7 +13,7 @@ const MAX_UPLOAD_SIZE = 20 * 1024 * 1024;
 interface DocumentItem {
   id: string;
   title: string;
-  file_type: "pdf" | "txt";
+  file_type: "pdf" | "docx" | "txt";
   status: "processing" | "ready" | "failed";
   created_at: string;
   chunk_count: number;
@@ -34,7 +34,7 @@ function isDocumentItem(value: unknown): value is DocumentItem {
     "title" in value &&
     typeof value.title === "string" &&
     "file_type" in value &&
-    (value.file_type === "pdf" || value.file_type === "txt") &&
+    (value.file_type === "pdf" || value.file_type === "docx" || value.file_type === "txt") &&
     "status" in value &&
     (value.status === "processing" || value.status === "ready" || value.status === "failed") &&
     "created_at" in value &&
@@ -46,7 +46,7 @@ function isDocumentItem(value: unknown): value is DocumentItem {
 
 const materialErrors: Record<string, string> = {
   "A filename is required.": "Tệp cần có tên.",
-  "Only PDF and TXT files are supported.": "Chỉ hỗ trợ tệp PDF và TXT.",
+  "Only PDF, DOCX and TXT files are supported.": "Chỉ hỗ trợ tệp PDF, DOCX và TXT.",
   "The uploaded file is not a valid PDF.": "Tệp đã chọn không phải PDF hợp lệ.",
   "Text files must contain UTF-8 text.": "Tệp TXT cần chứa văn bản UTF-8.",
   "Text files must use UTF-8 encoding.": "Hãy lưu tệp TXT bằng mã hóa UTF-8.",
@@ -121,8 +121,8 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
 
   function uploadFile(file: File) {
     setError(null);
-    if (!/\.(pdf|txt)$/i.test(file.name)) {
-      setError("Chọn tệp PDF hoặc TXT.");
+    if (!/\.(pdf|docx|txt)$/i.test(file.name)) {
+      setError("Chọn tệp PDF, DOCX hoặc TXT.");
       return;
     }
     if (file.size === 0) {
@@ -300,12 +300,12 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
           <span className="mt-2 text-sm text-slate-500">
             hoặc <span className="font-semibold text-accent">chọn tệp</span> từ thiết bị
           </span>
-          <span className="mt-3 text-xs text-slate-400">PDF hoặc TXT · Tối đa 20 MB</span>
+          <span className="mt-3 text-xs text-slate-400">PDF, DOCX hoặc TXT · Tối đa 20 MB</span>
           <input
             ref={fileInputRef}
             id="material-upload"
             type="file"
-            accept=".pdf,.txt,application/pdf,text/plain"
+            accept=".pdf,.docx,.txt"
             className="sr-only"
             disabled={Boolean(uploadProgress)}
             onChange={(event) => handleFileSelection(event.currentTarget.files)}
@@ -381,7 +381,7 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
           <div className="rounded-lg border border-line bg-white px-6 py-12 text-center">
             <p className="font-semibold text-ink">Kho tài liệu đang trống</p>
             <p className="mt-2 text-sm text-slate-500">
-              Tải PDF hoặc TXT để bắt đầu.
+              Tải PDF, DOCX hoặc TXT để bắt đầu.
             </p>
           </div>
         ) : (

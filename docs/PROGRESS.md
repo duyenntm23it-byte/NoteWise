@@ -1,5 +1,12 @@
 # Tiến độ và minh chứng kiểm tra NoteWise
 
+## Rà soát CS2028 ngày 10/12/2026
+
+- Xác nhận GitHub `main` tại `0420cf7`. Chạy 73 bài pytest, 35 bài Chromium, Ruff, frontend lint và build. Các kiểm tra này đều đạt.
+- Mở web và đăng nhập bằng tài khoản kiểm thử. PostgreSQL báo đúng cổng 55432, pgvector 0.8.6 và migration 0009. Gemini thật trả lời đúng trang 2 trên PDF Kinh tế chính trị và nhận ra câu ngoài tài liệu. Nhập đề PDF rồi bổ sung câu 3, nộp và đọc lại điểm 5/5.
+- Ba lượt sinh đề AI từ PDF mẫu trả 502. Trong lần chạy backend mới, phản hồi chỉ rõ trích dẫn không có trong đoạn nguồn. Đã dùng Open Code Review v1.14.10 chế độ delegate để lập phạm vi review. [Checklist từng chương, test report và finding](./CS2028_AUDIT.md)
+- Sau khi sửa local, Gemini trả mã đoạn nguồn và backend gắn nguyên văn. Bản sửa tạo đề 5 câu thành công 3/3 lượt trên PDF Kinh tế chính trị. Một lượt với hai PDF có nguồn từ cả hai. 73 test backend và Ruff đạt. [Prompt trước/sau và kết quả chi tiết](./AI_PROMPT_EVIDENCE.md)
+
 ## Rà soát ban đầu ngày 28/11/2026
 
 - Đã đọc đề cương CS2028 và đối chiếu README TaskFlow, hướng dẫn các chương 7–10 cùng bộ tài liệu demo, phát hành và bàn giao trong [Drive Samples của giảng viên](https://drive.google.com/drive/folders/1K4s9KVgIKOUmLFLXIGDgy3msu09l_Lku).
@@ -208,3 +215,15 @@ Sau phản hồi của người dùng, giao diện hiện chuyển về trang đ
 | 28/11/2026 | Đối chiếu phần code với yêu cầu học phần và thử cài từ checkout sạch. | Sửa lockfile và ngưỡng nhận diện chủ đề cần ôn theo FR-09. | Cài dependency từ đầu, chạy lại backend, build, lint và Chromium. Ghi riêng trạng thái kết nối PostgreSQL của checkout này. |
 
 Với các phiên sau, ghi prompt hoặc liên kết tới prompt, đầu ra AI, phần nhóm sửa hoặc quyết định, phép kiểm chứng và người phụ trách. Nếu có hai phiên bản prompt, giữ phần thay đổi khiến kết quả khác đi để dùng làm minh chứng CLO2.
+
+
+## Cải tiến sau phản hồi trên bản local ngày 10/12/2026
+
+- Bổ sung OCR Tesseract tiếng Việt/Anh cho các trang PDF chỉ có ảnh, cùng hỗ trợ tải DOCX và TXT UTF-8 trong luồng tạo đề. PDF Toán 11 trích được chữ ở 27/27 trang sau OCR, tạo 43 đoạn. Công thức vẫn có lỗi nhận dạng.
+- Điều hướng có lối vào trực tiếp Tài liệu, Hỏi đáp AI và Kho đề. Quiz tải tài liệu theo môn đã chọn. Hỏi đáp dùng lại tài liệu đã tải, có bộ lọc theo môn.
+- Hôm nay phân biệt chưa nộp, cần ôn, làm đúng hết và đã ôn xong. Môn đã qua ngày thi vẫn xuất hiện sau các môn ưu tiên. Kết quả quiz mở PDF theo số trang. Đăng ký chấp nhận tối thiểu sáu ký tự. Nút sáng tối ghi nhớ lựa chọn.
+- Trên Windows, cài Tesseract cùng dữ liệu `eng.traineddata` và `vie.traineddata`. Có thể đặt hai tệp tại `%LOCALAPPDATA%\NoteWiseLocal\tessdata` hoặc chỉ định `TESSDATA_PREFIX`. Backend cần cài lại dependencies từ `requirements.txt` sau khi lấy bản sửa. Dockerfile backend cài sẵn gói OCR và tiếng Việt. Không có migration mới.
+- Xem thứ tự thao tác, các mục bộ nộp và kết quả kiểm tra tại [rà soát CS2028](./CS2028_AUDIT.md).
+
+- Chromium với API thật xác nhận tải PDF Toán 11, DOCX và TXT thử trả 201. PDF mẫu tải từ Quiz hiện trong đúng môn và dùng lại được ở Hỏi đáp AI. Gemini trả một trích dẫn và tạo đủ năm câu trong lượt thành công. Nộp 2/5 làm Hôm nay hiện ba câu sai. Xem bảng trong audit để phân biệt kết quả này với các lượt Gemini quá tải.
+- Luồng thật kết thúc ở trạng thái **Đã ôn xong các câu sai** sau khi nộp 2/5 và làm lại đúng cả 3 câu. Backend 73 test, Ruff, ESLint, TypeScript và 35 test Chromium của NoteWise đạt. Test Hôm nay trên mobile cũng đạt sau khi bổ sung bước xác nhận hoàn thành.

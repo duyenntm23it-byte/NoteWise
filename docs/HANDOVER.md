@@ -4,6 +4,8 @@ Cập nhật ngày 28/11/2026. NoteWise giúp sinh viên biến tài liệu bài
 
 ## Bắt đầu từ đây
 
+- [Rà soát CS2028 ngày 10/12/2026](./CS2028_AUDIT.md) ghi các mục còn thiếu, kết quả chạy theo SHA và các bước trình diễn VS Code, pgAdmin, web và Gemini. Mở tài liệu này trước khi chốt kịch bản bảo vệ.
+
 - [Kế hoạch bài cuối kỳ](./COURSE_PLAN.md) ghi phạm vi đề xuất, cách đối chiếu rubric và bộ đầu ra cần chuẩn bị.
 - [Bản nháp báo cáo đồ án](./BAO_CAO_DO_AN.md) có kiến trúc, kết quả kiểm thử, ví dụ kiểm chứng AI và dàn ý trình bày. [Báo cáo demo](./demo/BAO_CAO_CHAY_DEMO.md) dẫn tới ảnh minh chứng.
 - [Tiến độ và minh chứng](./PROGRESS.md) ghi bản Git đã kiểm tra, lệnh chạy, kết quả và các việc còn vướng.
