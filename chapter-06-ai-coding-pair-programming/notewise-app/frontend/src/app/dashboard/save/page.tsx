@@ -50,7 +50,7 @@ export default function SaveGuestPage() {
 
   return (
     <AppShell>
-      <section className={`max-w-xl p-6 ${panelClass}`}>
+      <section className={`mx-auto w-full max-w-xl p-6 ${panelClass}`}>
         <h1 className="text-2xl font-bold">Lưu vào môn</h1>
         <p className="mt-2 text-sm text-slate-600">Lưu tài liệu, bộ đề và kết quả vừa làm trong phiên khách.</p>
         {error && <p className="mt-3 text-rose-700" role="alert">{error}</p>}
