@@ -889,12 +889,12 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
             <div className="space-y-7">
               {groupQuizLibrary(visibleQuizzes, courseKeys).map(([id, course]) => (
                 <section key={id} className="space-y-3">
-                  <h2 className="text-xl font-bold text-ink sm:text-2xl">{course.name}</h2>
+                  <h2 className="break-words text-lg font-bold text-ink">{course.name}</h2>
                   {Array.from(course.groups.entries(), ([groupId, group]) => {
                     const key = JSON.stringify([id, groupId]);
                     return (
                     <details key={groupId} open={expandedGroups.includes(key)} className="rounded-lg border border-line bg-white p-4">
-                      <summary className="cursor-pointer break-words text-base font-semibold text-brand"
+                      <summary className="cursor-pointer break-words text-sm font-semibold text-brand"
                         onClick={(event) => { event.preventDefault(); toggleGroup(key); }}>
                         {group.name} · {group.quizzes.length} bài
                       </summary>
@@ -912,7 +912,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                         </span>
                       )}
                     </div>
-                    <h3 className="mt-4 line-clamp-2 font-semibold text-ink">{item.title}</h3>
+                    <h3 className="mt-4 line-clamp-2 text-sm font-semibold text-ink">{item.title}</h3>
                     <p className="mt-1 text-sm text-slate-500">
                       {item.total_questions} câu hỏi ·{" "}
                       {new Date(item.created_at).toLocaleDateString("vi-VN", {
