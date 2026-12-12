@@ -23,7 +23,7 @@ export function HomeWorkspace({ requireAccount = false }: { requireAccount?: boo
     if (!requireAccount && !isLoading) {
       return (
         <AppShell>
-          <section className="w-full max-w-4xl rounded-lg border border-line border-t-4 border-t-accent bg-white p-6 sm:p-14">
+          <section className="mx-auto w-full max-w-4xl rounded-lg border border-line border-t-4 border-t-accent bg-white p-6 sm:p-14">
             <h1 className="mt-4 max-w-3xl text-4xl font-bold tracking-tight sm:text-6xl">
               Ôn thi từ tài liệu của bạn
             </h1>
