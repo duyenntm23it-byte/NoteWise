@@ -155,6 +155,11 @@ test("old links still open the selected source in the correct course on mobile",
         return { status: 200, body: { topics: [firstPage, target], days: [{
           date: "2026-11-29", tasks: [firstPage, target].map((topic) => ({ topic, minutes: 10 })),
         }] } };
+      case "/api/v1/quizzes/":
+        return { status: 200, body: [{
+          id: "sql-quiz", title: "Bộ đề SQL", kind: "exam", course_id: course.id,
+          total_questions: 5, latest_score: 1, created_at: "2026-11-28T12:00:00Z",
+        }] };
       case "/api/v1/materials/sql-pdf/source":
         expect(url.searchParams.get("page_number")).toBe("2");
         return { status: 200, body: ["LEFT JOIN giữ tất cả hàng từ bảng bên trái."] };
@@ -174,7 +179,8 @@ test("old links still open the selected source in the correct course on mobile",
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await tabs.getByRole("link", { name: "Tiến độ" }).click();
-  await expect(page.getByText("1/3 câu đúng")).toBeVisible();
+  await expect(page.getByText("1/5 câu đúng")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ôn lại 4 câu sai" })).toBeVisible();
 });
 
 test("chat shows the knowledge setting and scrolls long answers inside the transcript", async ({ page }) => {

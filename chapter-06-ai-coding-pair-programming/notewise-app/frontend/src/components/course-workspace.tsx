@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
+import { CourseDeckProgress } from "@/components/course-deck-progress";
 import { CoursePlan } from "@/components/study-plan-workspace";
 import { quizLibraryHref } from "@/lib/quiz-library";
 import { buttonClass, courseHref, displayDay, examCountdown, inputClass, linkClass, localDay, materialStatuses, panelClass, secondaryButton, studyRequest, titleClass, type Course, type CourseList, type CourseTab } from "@/lib/study";
@@ -52,7 +53,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
         body: {
           name: String(form.get("name") ?? ""),
           exam_date: String(form.get("exam_date") ?? "") || null,
-          daily_minutes: Number(form.get("daily_minutes")),
+          daily_minutes: selected?.daily_minutes ?? 30,
         },
       });
       setData((current) => current && {
@@ -171,7 +172,6 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
           <div className="min-w-0">
             <p className="mb-2 flex flex-wrap gap-2 font-label text-xs font-semibold text-brand">
               <span className="rounded bg-indigo-50 px-2 py-1">{examCountdown(selected.exam_date, today)}{selected.exam_date && ` · ${displayDay(selected.exam_date)}`}</span>
-              <span className="rounded bg-slate-100 px-2 py-1">{selected.daily_minutes} phút/ngày</span>
             </p>
             <h1 className={`break-words ${titleClass}`}>{selected.name}</h1>
           </div>
@@ -189,7 +189,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
       </header>
 
       {feedback}
-      {tab !== "materials" ? <CoursePlan key={`${selected.id}:${refresh}`} course={selected} view={tab} focus={focus} /> : (
+      {tab === "progress" ? <CourseDeckProgress key={selected.id} courseId={selected.id} /> : tab === "plan" ? <CoursePlan key={`${selected.id}:${refresh}`} course={selected} view={tab} focus={focus} /> : (
         <section className="mt-7">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -281,10 +281,6 @@ function CourseForm({ course, pending, onSubmit }: { course?: Course; pending: b
           Ngày thi
           <input name="exam_date" type="date" defaultValue={course?.exam_date ?? ""} className={inputClass} />
         </label>
-        <label className="grid gap-1.5 text-sm font-medium">
-          Thời gian ôn mỗi ngày (phút)
-          <input name="daily_minutes" type="number" min={5} max={240} required defaultValue={course?.daily_minutes ?? 30} className={inputClass} />
-        </label>
         <button type="submit" className={`mt-2 ${buttonClass}`}>{pending ? "Đang lưu…" : course ? "Lưu thay đổi" : "Tạo môn học"}</button>
       </fieldset>
     </form>
@@ -345,7 +341,6 @@ function CourseListView({ data, today, pending, onRemove }: {
                   <div className="min-w-0">
                     <p className="flex flex-wrap gap-x-3 gap-y-1 font-label text-xs font-medium text-slate-600">
                       <span className="rounded bg-indigo-50 px-2 py-1 text-brand">{examCountdown(course.exam_date, today)}</span>
-                      <span className="py-1">{course.daily_minutes} phút/ngày</span>
                     </p>
                     <h2 className="mt-2 break-words text-xl font-bold">{course.name}</h2>
                     <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">

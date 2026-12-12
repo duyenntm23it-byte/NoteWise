@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
-import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
+import { getGuestToken, getStoredAccessToken, useAuth } from "@/components/auth-provider";
 import { inputClass, studyRequest, type Course, type CourseList } from "@/lib/study";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -93,6 +93,8 @@ function isAnswer(value: unknown): value is { answer: string; citations: Citatio
   );
 }
 
+const guestUser = { id: "guest", email: "" };
+
 export function ChatWorkspace() {
   const searchParams = useSearchParams();
   return <CourseChat key={searchParams.toString()} searchParams={searchParams} />;
@@ -107,7 +109,8 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
   const [useGeneralKnowledge, setUseGeneralKnowledge] = useState(false);
   const activeCourse = courses.find(({ id }) => id === courseId);
   const requestedQuestion = searchParams.get("q");
-  const { user, isLoading, sessionError } = useAuth();
+  const { user: account, isLoading, sessionError } = useAuth();
+  const user = account ?? (getGuestToken() ? guestUser : null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);

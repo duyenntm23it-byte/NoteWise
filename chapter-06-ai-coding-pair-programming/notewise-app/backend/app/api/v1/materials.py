@@ -112,7 +112,8 @@ async def upload_material(
     _validate_upload_signature(file_type, content)
 
     storage_root = settings.document_storage_path.resolve()
-    user_storage = storage_root / str(current_user.id)
+    guest = session.info.get("guest")
+    user_storage = Path(guest.storage.name) if guest else storage_root / str(current_user.id)
     file_path = user_storage / f"{uuid4()}.{file_type}"
     try:
         document = await create_processing_document(

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { Brand } from "@/components/app-shell";
-import { useAuth } from "@/components/auth-provider";
+import { afterLoginHref, useAuth } from "@/components/auth-provider";
 import { buttonClass, inputClass, linkClass, panelClass, titleClass } from "@/lib/study";
 
 type AuthMode = "login" | "register";
@@ -20,7 +20,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   const isRegister = mode === "register";
 
   useEffect(() => {
-    if (!isLoading && user) router.replace("/");
+    if (!isLoading && user) router.replace(afterLoginHref());
   }, [isLoading, router, user]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -33,7 +33,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         router.replace("/login");
       } else {
         await login(email.trim(), password);
-        router.replace("/");
+        router.replace(afterLoginHref());
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Không thể thực hiện yêu cầu. Hãy thử lại.");

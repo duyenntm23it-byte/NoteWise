@@ -1,3 +1,4 @@
+import { GuestAccess } from "@/components/guest-access";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -6,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function DashboardLayout({ children }: Readonly<{ children: ReactNode }>) {
-  return children;
+  return <GuestAccess>{children}</GuestAccess>;
 }

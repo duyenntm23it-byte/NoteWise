@@ -5,13 +5,47 @@ import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const GUEST_KEY = "notewise_guest";
+const GUEST_SAVE_KEY = "notewise_save_guest";
+
+export function getGuestToken() {
+  return typeof window === "undefined" ? null : sessionStorage.getItem(GUEST_KEY);
+}
+
+let guestRequest: Promise<void> | null = null;
+
+export function startGuest() {
+  if (getGuestToken()) return Promise.resolve();
+  guestRequest ??= fetch(`${API_BASE_URL}/api/v1/auth/guest`, { method: "POST" })
+    .then(async (response) => {
+      if (!response.ok) throw new Error("Không thể mở phiên khách.");
+      const payload: unknown = await response.json();
+      if (!isTokenResponse(payload)) throw new Error("Không thể mở phiên khách.");
+      sessionStorage.setItem(GUEST_KEY, payload.access_token);
+    }).finally(() => { guestRequest = null; });
+  return guestRequest;
+}
+
+export function clearGuest() {
+  sessionStorage.removeItem(GUEST_KEY);
+  sessionStorage.removeItem(GUEST_SAVE_KEY);
+}
+
+export function requestGuestSave() {
+  sessionStorage.setItem(GUEST_SAVE_KEY, "1");
+}
+
+export function afterLoginHref() {
+  return getGuestToken() && sessionStorage.getItem(GUEST_SAVE_KEY) ? "/dashboard/save" : "/";
+}
+
 const TOKEN_STORAGE_KEY = "notewise_access_token";
 
 export function getStoredAccessToken(): string | null {
   if (typeof window === "undefined") {
     return null;
   }
-  return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ?? getGuestToken();
 }
 
 export interface AuthUser {

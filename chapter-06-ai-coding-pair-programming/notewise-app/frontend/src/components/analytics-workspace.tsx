@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
-import { isFullDeck, loadQuizLibrary, missedQuestions, quizResultHref, type QuizSummary } from "@/lib/quiz-library";
+import { hasCompletedReview, isFullDeck, loadQuizLibrary, missedQuestions, quizResultHref, type QuizSummary } from "@/lib/quiz-library";
 import { courseHref, studyRequest, type Course, type CourseList } from "@/lib/study";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -28,6 +28,7 @@ interface AnalyticsSummary {
   total_attempts: number;
   average_score_percent: number | null;
   overall_accuracy_percent: number | null;
+  courses?: { course_id: string; attempt_count: number; accuracy_percent: number | null }[];
   documents: DocumentAnalytics[];
 }
 
@@ -95,6 +96,8 @@ export function AnalyticsWorkspace() {
   const router = useRouter();
   const { user, isLoading: isLoadingSession, sessionError } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [courseFilter, setCourseFilter] = useState("");
+  const [documentCourses, setDocumentCourses] = useState<Record<string, string | null>>({});
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [deckResults, setDeckResults] = useState<QuizSummary[] | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -153,7 +156,10 @@ export function AnalyticsWorkspace() {
     if (!user) return;
     const controller = new AbortController();
     studyRequest<CourseList>("/", undefined, controller.signal).then((data) => {
-      if (!controller.signal.aborted) setCourses(data.courses);
+      if (!controller.signal.aborted) {
+        setCourses(data.courses);
+        setDocumentCourses(Object.fromEntries(data.materials.map((material) => [material.id, material.course_id])));
+      }
     }).catch(() => {
       // The overview can still be shown when the course list is unavailable.
     });
@@ -203,16 +209,14 @@ export function AnalyticsWorkspace() {
     );
   }
 
+  const needsReview = (deckResults ?? []).filter((deck) => !hasCompletedReview(deck.latest_attempt_id));
   const metrics = [
-    { label: "Tài liệu", value: summary.total_documents, icon: "▤", color: "bg-indigo-100 text-indigo-700" },
-    { label: "Lượt làm quiz", value: summary.total_attempts, icon: "✳", color: "bg-amber-100 text-amber-700" },
-    {
-      label: "Điểm trung bình",
-      value: formatPercent(summary.average_score_percent),
-      icon: "◎",
-      color: "bg-emerald-100 text-emerald-700",
-    },
+    { label: "Tỉ lệ đúng", value: formatPercent(summary.overall_accuracy_percent) },
+    { label: "Lượt đã nộp", value: summary.total_attempts },
+    { label: "Câu cần ôn", value: deckResults === null ? "—" : needsReview.reduce((sum, deck) => sum + missedQuestions(deck), 0) },
   ];
+  const visibleDocuments = summary.documents.filter((document) =>
+    !courseFilter || documentCourses[document.document_id] === courseFilter);
 
   return (
     <AppShell>
@@ -223,43 +227,42 @@ export function AnalyticsWorkspace() {
         </p>
       </section>
 
+      <section aria-label="Tóm tắt" className="mt-6 grid grid-cols-3 divide-x divide-line rounded-lg border border-line bg-white">
+        {metrics.map(({ label, value }) => (
+          <div key={label} className="p-3 sm:p-5">
+            <p className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{value}</p>
+            <p className="mt-1 text-sm text-slate-600">{label}</p>
+          </div>
+        ))}
+      </section>
+
       {courses.length > 0 && (
-        <section className="mt-6 rounded-lg border border-line bg-white p-5">
-          <h2 className="font-bold">Tiến độ theo môn</h2>
-          <ul className="mt-2 divide-y divide-line">
-            {courses.map((course) => (
-              <li key={course.id}>
-                <Link href={courseHref(course.id, "progress")} className="block break-words py-2 text-sm font-semibold text-brand hover:underline">
-                  {course.name} <span aria-hidden>→</span>
-                </Link>
-              </li>
-            ))}
+        <section className="mt-6 rounded-lg border border-line bg-white p-5 sm:p-6">
+          <h2 className="text-lg font-bold">Tiến độ theo môn</h2>
+          <ul className="mt-3 divide-y divide-line">
+            {courses.map((course) => {
+              const stats = summary.courses?.find((item) => item.course_id === course.id);
+              const percent = stats?.accuracy_percent ?? null;
+              const missed = needsReview.filter((deck) => deck.course_id === course.id)
+                .reduce((sum, deck) => sum + missedQuestions(deck), 0);
+              return (
+                <li key={course.id} className="grid items-center gap-3 py-4 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto_auto]">
+                  <div>
+                    <p className="break-words font-semibold">{course.name}</p>
+                    <p className="text-sm text-slate-600">{stats ? `${stats.attempt_count} lượt đã nộp` : "Chưa luyện tập"}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {percent !== null && <progress aria-label={`Tỉ lệ đúng của ${course.name}`} max={100} value={percent} className="h-2 w-full accent-brand" />}
+                    <span className="text-sm font-semibold">{formatPercent(percent)}</span>
+                  </div>
+                  <span className="text-sm text-slate-600">{deckResults === null ? "—" : `${missed} câu cần ôn`}</span>
+                  <Link href={courseHref(course.id, "progress")} className="text-sm font-semibold text-brand hover:underline">Xem chi tiết</Link>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
-
-      <section aria-label="Tổng quan ôn tập" className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {metrics.map((metric) => (
-          <article
-            key={metric.label}
-            className="rounded-lg border border-line bg-white p-5"
-          >
-            <div className="flex items-start justify-between">
-              <p className="text-sm font-medium text-slate-500">{metric.label}</p>
-              <span
-                aria-hidden="true"
-                className={`grid h-11 w-11 place-items-center rounded-md text-lg transition ${metric.color}`}
-              >
-                {metric.icon}
-              </span>
-            </div>
-            <p className="mt-5 text-3xl font-bold tracking-tight text-ink">{metric.value}</p>
-            {metric.label === "Tài liệu" && (
-              <p className="mt-1 text-xs text-slate-400">{summary.ready_documents} tệp sẵn sàng</p>
-            )}
-          </article>
-        ))}
-      </section>
 
       {summary.total_documents === 0 && summary.total_quizzes === 0 && (
         <section className="mt-6 rounded-lg border border-indigo-100 bg-indigo-50/70 p-6">
@@ -282,18 +285,19 @@ export function AnalyticsWorkspace() {
             <h2 className="text-lg font-semibold text-ink">Kết quả theo tài liệu</h2>
             <p className="mt-1 text-sm text-slate-500">Kết quả từ các lượt làm quiz đã nộp.</p>
           </div>
-          <p className="text-sm font-medium text-slate-500">
-            Tỉ lệ đúng chung · {formatPercent(summary.overall_accuracy_percent)}
-          </p>
+          <select aria-label="Lọc kết quả theo môn" value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)} className="rounded-md border border-line bg-white px-3 py-2 text-sm">
+            <option value="">Tất cả môn</option>
+            {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
+          </select>
         </div>
 
-        {summary.documents.length === 0 ? (
+        {visibleDocuments.length === 0 ? (
           <p className="mt-6 rounded-md bg-slate-50 p-4 text-sm text-slate-500">
             Kết quả theo tài liệu sẽ xuất hiện khi có lượt làm quiz.
           </p>
         ) : (
           <div className="mt-4 divide-y divide-line">
-            {summary.documents.map((document) => {
+            {visibleDocuments.map((document) => {
               const accuracy = document.accuracy_percent;
               return (
                 <article key={document.document_id} className="py-3">

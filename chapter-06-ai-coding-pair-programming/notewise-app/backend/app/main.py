@@ -1,5 +1,6 @@
+from asyncio import CancelledError, create_task
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,12 +8,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import api_router
 from app.core.config import settings
 from app.core.db import engine
+from app.core.guest import clean_expired_guests, guests, remove_guest
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    yield
-    await engine.dispose()
+    cleanup = create_task(clean_expired_guests())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        with suppress(CancelledError):
+            await cleanup
+        for token, guest in list(guests.items()):
+            await remove_guest(token, guest)
+        await engine.dispose()
 
 
 app = FastAPI(

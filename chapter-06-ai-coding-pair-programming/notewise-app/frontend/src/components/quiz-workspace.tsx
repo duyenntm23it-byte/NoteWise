@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
-import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
+import { getGuestToken, getStoredAccessToken, useAuth } from "@/components/auth-provider";
 import { QuizSourcePanel, type QuizSource } from "@/components/quiz-source-panel";
 import { completeReview, loadQuizLibrary, missedQuestions, quizApiUrl, quizLibraryHref, type QuizSummary } from "@/lib/quiz-library";
 import { buttonClass, courseHref, inputClass, secondaryButton, sourceLabel, studyRequest, type CourseList, type PracticeTarget } from "@/lib/study";
@@ -197,17 +197,20 @@ function getApiError(value: unknown, statusCode?: number): string {
   return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
+const guestUser = { id: "guest", email: "" };
+
 export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, initialCreate }: {
   practice?: PracticeTarget;
   documentId?: string;
   courseId?: string;
   initialCreate?: boolean;
-  initialQuiz?: { id: string; mode: Exclude<QuizOpenMode, "play"> };
+  initialQuiz?: { id: string; mode: QuizOpenMode };
 }) {
   const initialQuizId = initialQuiz?.id;
   const initialMode = initialQuiz?.mode;
   const router = useRouter();
-  const { user, isLoading, sessionError } = useAuth();
+  const { user: account, isLoading, sessionError } = useAuth();
+  const user = account ?? (getGuestToken() ? guestUser : null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
@@ -485,6 +488,10 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       return;
     }
 
+    if (!target && account && !sourceCourse && !quizCourseId) {
+      setError("Hãy chọn hoặc tạo môn trước khi tạo đề.");
+      return;
+    }
     setIsGenerating(true);
     setError(null);
     try {
@@ -498,7 +505,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
           ...(target || !/\.pdf$/i.test(readyDocuments.find(({ id }) => id === documentId)?.title ?? "")
             ? { document_id: documentId } : { document_ids: [documentId, ...extraSources] }),
           num_questions: target ? 3 : Number(numQuestions),
-          ...(!target && { course_id: quizCourseId || null }),
+          ...(!target && !sourceCourse && quizCourseId && { course_id: quizCourseId }),
           ...(target && { focus: { page_number: target.page_number, chunk_index: target.chunk_index } }),
         }),
       });
@@ -532,6 +539,10 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
   async function importQuiz(phase: "preview" | "save", sourceId = chosenSource?.id) {
     const token = getStoredAccessToken();
     if (!token || !sourceId) return;
+    if (phase === "save" && account && !quizCourseId) {
+      setError("Hãy chọn hoặc tạo môn trước khi lưu đề.");
+      return;
+    }
     setIsGenerating(true);
     setError(null);
     try {
@@ -577,13 +588,18 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       router.replace("/login");
       return;
     }
+    const destination = quizCourseId || (mode === "ai" ? sourceCourse : null);
+    if (account && !destination) {
+      setError("Hãy chọn hoặc tạo môn trước khi tải tệp.");
+      return;
+    }
     setIsGenerating(true);
     setDraft(null);
     setExtraSources([]);
     try {
       const body = new FormData();
       body.append("file", file);
-      const query = quizCourseId ? `?${new URLSearchParams({ course_id: quizCourseId })}` : "";
+      const query = destination ? `?${new URLSearchParams({ course_id: destination })}` : "";
       const response = await fetch(`${API_BASE_URL}/api/v1/materials/upload${query}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
@@ -598,7 +614,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       }
       setDocuments((items) => [...items.filter(({ id }) => id !== payload.id), payload]);
       setCourseMaterials((items) => [...items.filter(({ id }) => id !== payload.id), {
-        id: payload.id, title: payload.title, status: payload.status, course_id: quizCourseId || null,
+        id: payload.id, title: payload.title, status: payload.status, course_id: destination || null,
       }]);
       setUploadedExamId(payload.id);
       setSelectedDocumentId(payload.id);
@@ -1150,13 +1166,8 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                       >
                         <span className="mr-2 font-semibold">{"ABCD"[optionIndex]}.</span>
                         {option}
-                        {isCorrect && <span className="ml-2 text-xs font-semibold">Đáp án đúng</span>}
-                        {isSelected && !isCorrect && (
-                          <span className="ml-2 text-xs font-semibold">Bạn đã chọn</span>
-                        )}
-                        {isSelected && isCorrect && (
-                          <span className="ml-2 text-xs font-semibold">Bạn đã chọn</span>
-                        )}
+                        {isCorrect && <span className="sr-only">Đáp án đúng</span>}
+                        {isSelected && !isCorrect && <span className="sr-only">Bạn đã chọn sai</span>}
                       </p>
                     );
                   })}
@@ -1247,12 +1258,12 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
               else void importQuiz(draft === null ? "preview" : "save");
             }} className="mt-6 space-y-5">
               {error && <p className="text-sm text-rose-800" role="alert">{error}</p>}
-              <div className="space-y-2">
+              {account && (mode === "import" || !sourceCourse) && <div className="space-y-2">
                 <label className="grid gap-2 text-sm font-semibold text-ink">
-                  Môn học (tùy chọn)
+                  Môn học
                   <select className={inputClass} value={quizCourseId} disabled={isGenerating || isCreatingCourse}
                     onChange={(event) => setQuizCourseId(event.target.value)}>
-                    <option value="">Chưa gắn môn</option>
+                    <option value="">Chọn môn</option>
                     {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
                   </select>
                 </label>
@@ -1267,9 +1278,9 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                       }
                     }} />
                   <button className={secondaryButton} type="button" disabled={!newCourseName.trim() || isGenerating || isCreatingCourse}
-                    onClick={() => void createQuizCourse()}>Tạo môn mới</button>
+                    onClick={() => void createQuizCourse()}>Tạo môn</button>
                 </div>
-              </div>
+              </div>}
               <label className="grid gap-2 text-sm font-semibold text-ink">
                   {mode === "import" ? "Tải PDF đề có sẵn" : "Tải tài liệu từ máy"}
                   <input type="file" accept={mode === "import" ? ".pdf" : ".pdf,.docx,.txt"} disabled={isGenerating}

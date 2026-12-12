@@ -9,6 +9,7 @@ from app.models.document import Document
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.schemas.analytics import (
     AnalyticsSummary,
+    CourseAnalytics,
     DocumentAnalytics,
     WeakArea,
 )
@@ -100,6 +101,10 @@ async def get_analytics_summary(
     document_correct: dict[UUID, int] = defaultdict(int)
     document_question_count: dict[UUID, int] = defaultdict(int)
 
+    course_attempts: dict[UUID, int] = defaultdict(int)
+    course_correct: dict[UUID, int] = defaultdict(int)
+    course_questions: dict[UUID, int] = defaultdict(int)
+    document_course = {document.id: document.course_id for document in documents}
     latest_attempts: list[QuizAttempt] = []
     for quiz in quizzes:
         quiz_questions = questions_by_quiz[quiz.id]
@@ -124,6 +129,11 @@ async def get_analytics_summary(
                 for question in quiz_questions
             )
             total_correct += correct_count
+            course_id = quiz.course_id or document_course.get(quiz.document_id)
+            if course_id is not None:
+                course_attempts[course_id] += 1
+                course_correct[course_id] += correct_count
+                course_questions[course_id] += quiz.total_questions
             for source_id, items in by_document.items():
                 correct = sum(selected.get(str(item.id)) == item.correct_answer for item in items)
                 document_correct[source_id] += correct
@@ -226,5 +236,15 @@ async def get_analytics_summary(
         ),
         overall_accuracy_percent=_percentage(total_correct, total_questions_answered),
         documents=document_stats,
+        courses=[
+            CourseAnalytics(
+                course_id=course_id,
+                attempt_count=count,
+                accuracy_percent=_percentage(
+                    course_correct[course_id], course_questions[course_id],
+                ),
+            )
+            for course_id, count in course_attempts.items()
+        ],
         weak_areas=weak_areas[:10],
     )

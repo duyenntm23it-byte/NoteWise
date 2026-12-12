@@ -1,12 +1,15 @@
 from typing import Annotated
+from uuid import UUID
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.db import get_db_session
+from app.core.guest import create_guest, save_guest
 from app.core.security import (
     JWTConfigurationError,
     create_access_token,
@@ -82,8 +85,9 @@ async def get_current_user(
     token: Annotated[str, Depends(oauth2_scheme)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> User:
+    guest = session.info.get("guest")
     try:
-        user_id = decode_access_token(token)
+        user_id = guest.user_id if guest else decode_access_token(token)
     except JWTConfigurationError as exc:
         raise unavailable_authentication() from exc
     except jwt.InvalidTokenError as exc:
@@ -102,6 +106,25 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
     return user
+
+
+class GuestSave(BaseModel):
+    guest_token: str
+    course_id: UUID
+
+
+@router.post("/guest", response_model=TokenOnly, status_code=201)
+async def start_guest() -> TokenOnly:
+    return TokenOnly(access_token=await create_guest())
+
+
+@router.post("/guest/save", status_code=204)
+async def persist_guest(
+    payload: GuestSave,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await save_guest(session, payload.guest_token, current_user.id, payload.course_id)
 
 
 @router.get("/me", response_model=UserPublic)

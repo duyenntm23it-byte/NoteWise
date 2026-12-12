@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { AppShell, Brand } from "@/components/app-shell";
+import { AppShell } from "@/components/app-shell";
 import { TodayWorkspace } from "@/components/today-workspace";
 import { buttonClass } from "@/lib/study";
 
@@ -22,9 +22,8 @@ export function HomeWorkspace({ requireAccount = false }: { requireAccount?: boo
   if (!user) {
     if (!requireAccount && !isLoading) {
       return (
-        <main lang="vi" className="grid min-h-screen place-items-center bg-paper px-5 py-12">
+        <AppShell>
           <section className="w-full max-w-4xl rounded-lg border border-line border-t-4 border-t-accent bg-white p-6 sm:p-14">
-            <Brand />
             <h1 className="mt-4 max-w-3xl text-4xl font-bold tracking-tight sm:text-6xl">
               Ôn thi từ tài liệu của bạn
             </h1>
@@ -32,13 +31,11 @@ export function HomeWorkspace({ requireAccount = false }: { requireAccount?: boo
               Hỏi đáp có trích dẫn, luyện phần còn yếu và xem nên ôn gì hôm nay.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
-              <Link href="/login" className={buttonClass}>
-                Đăng nhập
-              </Link>
-              <Link href="/register" className="px-2 py-3 font-semibold text-slate-600">Đăng ký</Link>
+              <Link href="/dashboard/materials" className={buttonClass}>Tải tài liệu lên</Link>
+              <Link href="/dashboard/quiz" className="px-2 py-3 font-semibold text-slate-600">Mở kho đề</Link>
             </div>
           </section>
-        </main>
+        </AppShell>
       );
     }
     if (sessionError) {

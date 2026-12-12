@@ -71,7 +71,7 @@ export function TodayWorkspace() {
         </div>
       )}
       {!loading && first && (
-        <div className={`grid max-w-4xl items-start gap-5 ${remaining.length ? "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}>
+        <div className={`grid w-full items-start gap-5 ${remaining.length ? "lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}`}>
           <article className={`${panelClass} min-w-0 border-t-4 border-t-accent p-5 sm:p-7`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-label text-xs font-bold uppercase tracking-wider text-accent">Ưu tiên hàng đầu</p>

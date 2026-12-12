@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { inputClass, studyRequest, type Course, type CourseList } from "@/lib/study";
 import { AppShell } from "@/components/app-shell";
-import { getStoredAccessToken, useAuth } from "@/components/auth-provider";
+import { getGuestToken, getStoredAccessToken, useAuth } from "@/components/auth-provider";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const MAX_UPLOAD_SIZE = 20 * 1024 * 1024;
@@ -69,9 +70,43 @@ function getApiError(value: unknown): string {
   return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
+const guestUser = { id: "guest", email: "" };
+
 export function MaterialsHub({ courseId }: { courseId?: string }) {
   const router = useRouter();
-  const { user, isLoading, sessionError } = useAuth();
+  const { user: account, isLoading, sessionError } = useAuth();
+  const user = account ?? (getGuestToken() ? guestUser : null);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [pickedCourse, setPickedCourse] = useState("");
+  const [courseName, setCourseName] = useState("");
+  const [creatingCourse, setCreatingCourse] = useState(false);
+  const destination = courseId ?? pickedCourse;
+
+  useEffect(() => {
+    if (!account || courseId) return;
+    const controller = new AbortController();
+    studyRequest<CourseList>("/", undefined, controller.signal).then((data) => setCourses(data.courses))
+      .catch(() => { if (!controller.signal.aborted) setError("Không thể tải danh sách môn."); });
+    return () => controller.abort();
+  }, [account, courseId]);
+
+  async function createCourse(event: React.FormEvent) {
+    event.preventDefault();
+    if (creatingCourse || !courseName.trim()) return;
+    setCreatingCourse(true);
+    setError(null);
+    try {
+      const course = await studyRequest<Course>("/", { method: "POST", body: { name: courseName.trim() } });
+      setCourses((items) => [...items, course]);
+      setPickedCourse(course.id);
+      setCourseName("");
+    } catch {
+      setError("Không thể tạo môn học. Hãy kiểm tra tên môn.");
+    } finally {
+      setCreatingCourse(false);
+    }
+  }
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true);
@@ -140,12 +175,16 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
       return;
     }
 
+    if (account && !destination) {
+      setError("Hãy chọn hoặc tạo môn trước khi tải tài liệu.");
+      return;
+    }
     const request = new XMLHttpRequest();
     const body = new FormData();
     body.append("file", file);
     setUploadProgress({ fileName: file.name, percent: 0, processing: false });
 
-    const query = courseId ? `?course_id=${encodeURIComponent(courseId)}` : "";
+    const query = destination ? `?course_id=${encodeURIComponent(destination)}` : "";
     request.open("POST", `${API_BASE_URL}/api/v1/materials/upload${query}`);
     request.setRequestHeader("Authorization", `Bearer ${token}`);
     request.upload.onprogress = (event) => {
@@ -267,6 +306,26 @@ export function MaterialsHub({ courseId }: { courseId?: string }) {
       )}
 
       <section className="mt-8">
+        {account && !courseId && (
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <label className="grid min-w-52 gap-2 text-sm font-semibold">Môn học
+              <select className={inputClass} value={pickedCourse} disabled={Boolean(uploadProgress)}
+                onChange={(event) => setPickedCourse(event.target.value)}>
+                <option value="">Chọn môn</option>
+                {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
+              </select>
+            </label>
+            {courses.length === 0 && (
+              <form className="flex flex-wrap items-end gap-2" onSubmit={createCourse}>
+                <label className="grid gap-2 text-sm font-semibold">Tên môn mới
+                  <input className={inputClass} value={courseName} maxLength={100}
+                    onChange={(event) => setCourseName(event.target.value)} required />
+                </label>
+                <button className="rounded-md bg-brand px-4 py-2 font-semibold text-white" disabled={creatingCourse}>Tạo môn</button>
+              </form>
+            )}
+          </div>
+        )}
         <label
           htmlFor="material-upload"
           onDragOver={(event) => {

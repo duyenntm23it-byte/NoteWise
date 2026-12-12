@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { useAuth } from "@/components/auth-provider";
+import { getGuestToken, requestGuestSave, useAuth } from "@/components/auth-provider";
 
 const navigation = [
   { label: "Hôm nay", href: "/", icon: "today" },
@@ -40,22 +40,46 @@ function NavIcon({ name }: { name: keyof typeof paths }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => {
+    setCollapsed(sessionStorage.getItem("notewise.sidebar.collapsed") === "1");
+  }, []);
+  function toggleSidebar() {
+    sessionStorage.setItem("notewise.sidebar.collapsed", collapsed ? "0" : "1");
+    setCollapsed(!collapsed);
+  }
   const active = pathname === "/dashboard" ? "/" : pathname;
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[224px_minmax(0,1fr)]">
+    <div className={`min-h-screen md:grid ${collapsed ? "md:grid-cols-[72px_minmax(0,1fr)]" : "md:grid-cols-[224px_minmax(0,1fr)]"}`}>
       <aside className="flex flex-wrap items-center justify-between gap-3 border-b border-line sidebar-surface px-4 py-3 pr-24 md:sticky md:top-0 md:h-dvh md:flex-col md:flex-nowrap md:items-stretch md:justify-start md:border-r md:border-b-0 md:px-3 md:py-5 md:pr-3">
-        <div className="md:px-3"><Brand /></div>
-        <p className="mt-7 hidden px-3 font-label text-[11px] font-medium uppercase tracking-widest text-slate-500 md:block">Luồng ôn tập</p>
-        <nav aria-label="Điều hướng chính" className="order-last grid w-[calc(100%+5rem)] shrink-0 grid-cols-3 md:w-full gap-1 md:order-none md:grid-cols-1">
+        <div className={`flex items-center gap-2 ${collapsed ? "md:justify-center" : "md:justify-between"}`}>
+          <div className={collapsed ? "md:hidden" : ""}><Brand /></div>
+          <button type="button" aria-expanded={!collapsed} aria-controls="desktop-navigation"
+            aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+            title={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+            className="hidden size-9 rounded-md border border-line text-brand hover:bg-indigo-50 md:block"
+            onClick={toggleSidebar}>{collapsed ? "»" : "«"}</button>
+          <button type="button" aria-expanded={mobileOpen} aria-controls="desktop-navigation"
+            className="rounded-md border border-line px-3 py-1.5 text-sm font-semibold text-brand md:hidden"
+            onClick={() => setMobileOpen((value) => !value)}>{mobileOpen ? "Đóng menu" : "Menu"}</button>
+        </div>
+        <p className={`mt-7 hidden px-3 font-label text-[11px] font-medium uppercase tracking-widest text-slate-500 ${collapsed ? "" : "md:block"}`}>Luồng ôn tập</p>
+        <nav id="desktop-navigation" aria-label="Điều hướng chính" className={`order-last w-[calc(100%+5rem)] shrink-0 grid-cols-3 gap-1 md:order-none md:grid md:w-full md:grid-cols-1 ${mobileOpen ? "grid" : "hidden"}`}>
           {navigation.map(({ icon, label, href }) => (
-            <Link key={href} href={href} aria-current={href === active ? "page" : undefined}
-              className="sidebar-link flex min-h-10 items-center justify-center gap-2 rounded-md px-2 py-2 font-label text-xs whitespace-nowrap md:justify-start md:px-3 md:text-sm">
-              <NavIcon name={icon} />{label}
+            <Link key={href} href={href} title={label} onClick={() => setMobileOpen(false)} aria-current={href === active ? "page" : undefined}
+              className={`sidebar-link flex min-h-10 items-center justify-center gap-2 rounded-md px-2 py-2 font-label text-xs whitespace-nowrap md:text-sm ${collapsed ? "" : "md:justify-start md:px-3"}`}>
+              <NavIcon name={icon} /><span className={collapsed ? "md:sr-only" : ""}>{label}</span>
             </Link>
           ))}
         </nav>
-        <div className="flex min-w-0 items-center gap-2 md:mt-auto md:w-full md:flex-wrap md:rounded-md md:bg-indigo-50 md:p-3">
+        {!user ? (
+          <Link href="/login" onClick={() => { if (getGuestToken()) requestGuestSave(); }}
+            className="rounded-md bg-indigo-50 px-3 py-2 text-sm font-semibold text-brand md:mt-auto">
+            {getGuestToken() && !collapsed ? "Đăng nhập để lưu" : "Đăng nhập"}
+          </Link>
+        ) : <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "md:hidden" : ""} md:mt-auto md:w-full md:flex-wrap md:rounded-md md:bg-indigo-50 md:p-3`}>
           <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-indigo-200 text-xs font-bold uppercase text-brand">
             {user?.email.slice(0, 1) ?? "N"}
           </span>
@@ -63,9 +87,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button type="button" onClick={logout} className="min-h-8 rounded-md px-1.5 text-xs font-semibold text-slate-600 hover:bg-indigo-100 md:w-full md:text-left">
             Đăng xuất
           </button>
-        </div>
+        </div>}
       </aside>
-      <main className="mx-auto w-full min-w-0 max-w-[1280px] px-4 py-7 sm:px-7 lg:px-9 lg:py-12">{children}</main>
+      <main className="mx-auto w-full min-w-0 max-w-[1536px] px-4 py-7 sm:px-7 lg:px-9 lg:py-12">{children}</main>
     </div>
   );
 }

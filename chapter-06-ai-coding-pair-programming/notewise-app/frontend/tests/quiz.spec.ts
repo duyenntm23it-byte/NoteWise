@@ -147,8 +147,8 @@ test("lists quizzes, navigates questions, submits and reviews the result", async
   await expect(page.getByText("1 / 5", { exact: true })).toBeVisible();
   await expect(page.getByText("Câu 1 · Đúng")).toBeVisible();
   await expect(page.getByText("Câu 2 · Cần xem lại")).toBeVisible();
-  await expect(page.getByText("Bạn đã chọn")).toHaveCount(2);
-  await expect(page.getByText("Đáp án đúng").first()).toBeVisible();
+  await expect(page.locator("p.border-emerald-200").first()).toBeVisible();
+  await expect(page.getByText("Đáp án đúng", { exact: true }).first()).toHaveClass("sr-only");
   await expect(page.getByText("Explanation for question 1.")).toBeVisible();
   const source = page.getByRole("button", { name: "Trang 4", exact: true }).first();
   await source.click();
@@ -345,6 +345,7 @@ test("Hôm nay opens the exact missed questions from a saved deck on mobile", as
     await page.getByText(question.options[0], { exact: true }).click();
   }
   await page.getByRole("button", { name: "Nộp bài", exact: true }).click();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByRole("navigation", { name: "Điều hướng chính" }).getByRole("link", { name: "Hôm nay" }).click();
   await expect(page.getByRole("heading", { name: "Đã ôn xong các câu sai" })).toBeVisible();
 });
@@ -363,8 +364,8 @@ test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Nhập đề có sẵn" }).click();
   await page.getByLabel("Tên môn mới").fill("Kinh tế chính trị");
-  await page.getByRole("button", { name: "Tạo môn mới" }).click();
-  await expect(page.getByLabel("Môn học (tùy chọn)")).toHaveValue("new-course");
+  await page.getByRole("button", { name: "Tạo môn", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Môn học", exact: true })).toHaveValue("new-course");
   await page.getByRole("button", { name: "Xem trước đề" }).click();
   await page.getByLabel("Đáp án đúng").selectOption("2");
   const saving = page.waitForRequest((request) => request.url().endsWith("/quizzes/import"));
@@ -375,10 +376,8 @@ test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Question 1?" })).toBeVisible();
 });
 
-test("imports an unassigned deck and moves it without losing the scored attempt", async ({ page }) => {
+test("moves a legacy unassigned deck without losing the scored attempt", async ({ page }) => {
   const course = { id: "political-economy", name: "Kinh tế chính trị", exam_date: null, daily_minutes: 30 };
-  let created = false;
-  let submitted = false;
   let assigned = false;
   let courseCreated = false;
   await mockApi(page, (url, method) => {
@@ -389,43 +388,23 @@ test("imports an unassigned deck and moves it without losing the scored attempt"
       }
       return { status: 200, body: { courses: courseCreated ? [course] : [], materials: [] } };
     }
-    if (url.pathname.endsWith("/quizzes/import/preview")) return { status: 200, body: {
-      detected: 1, skipped: 0,
-      questions: [{ question_text: "Câu thử?", options: ["A1", "B1", "C1", "D1"], correct_answer: 0 }],
-    } };
-    if (url.pathname.endsWith("/quizzes/import")) {
-      created = true;
-      return { status: 201, body: quizDetail };
-    }
-    if (url.pathname.endsWith("/submit")) submitted = true;
     if (url.pathname.endsWith(`/${quizId}/course`) && method === "PUT") {
       assigned = true;
       return { status: 204 };
     }
     if (url.pathname === "/api/v1/quizzes/") {
-      return { status: 200, body: created ? [{
-        ...quizSummaries[0], latest_score: submitted ? 1 : null,
+      return { status: 200, body: [{
+        ...quizSummaries[0], latest_score: 1,
         course_id: assigned ? course.id : null, course_name: assigned ? course.name : null,
-      }] : [] };
+      }] };
     }
     return quizApi()(url, method);
   });
-  await page.goto("/dashboard/quiz?new=1");
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Nhập đề có sẵn" }).click();
-  await expect(dialog.getByLabel("Môn học (tùy chọn)")).toHaveValue("");
-  await dialog.getByRole("button", { name: "Xem trước đề" }).click();
-  const imported = page.waitForRequest((request) => request.url().endsWith("/quizzes/import"));
-  await dialog.getByRole("button", { name: "Lưu đề và làm bài" }).click();
-  expect((await imported).postDataJSON()).toMatchObject({ course_id: null });
-  await submitFromLastQuestion(page);
-  await expect(page.getByText("1 / 5", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Về kho đề" }).click();
-  await expect(page).toHaveURL(/\/dashboard\/quiz$/);
+  await page.goto("/dashboard/quiz");
   await expect(page.getByRole("heading", { name: "Chưa gắn môn" })).toBeVisible();
   await page.getByRole("button", { name: "Gắn vào môn" }).click();
   await page.getByLabel("Tên môn mới").fill(course.name);
-  await page.getByRole("button", { name: "Tạo môn mới" }).click();
+  await page.getByRole("button", { name: "Tạo môn mới", exact: true }).click();
   await expect(page.getByLabel("Môn của bộ đề")).toHaveValue(course.id);
   const moved = page.waitForRequest((request) => request.url().endsWith(`/${quizId}/course`));
   await page.getByRole("button", { name: "Lưu môn" }).click();
