@@ -799,7 +799,6 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
               Lọc theo môn
               <select className={inputClass} value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
                 <option value="all">Tất cả môn</option>
-                <option value="">Chưa gắn môn</option>
                 {[...filterOptions].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
               </select>
             </label>

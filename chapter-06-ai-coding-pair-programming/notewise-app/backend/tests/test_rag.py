@@ -541,3 +541,49 @@ async def test_general_knowledge_without_a_course_or_documents(rag_client) -> No
     assert answer_service.context == []
     assert answer_service.scope is not None
     assert answer_service.scope.name is None
+
+
+@pytest.mark.asyncio
+async def test_persists_chat_exchanges_and_restricts_conversation_access(rag_client) -> None:
+    client, _, document_id, answer_service = rag_client
+    body = {"question": "How should I study?", "document_ids": [str(document_id)]}
+    unsaved = await client.post("/api/v1/rag/query", json=body)
+    assert "conversation" not in unsaved.json()
+    assert (await client.get("/api/v1/rag/conversations")).json() == []
+
+    created = await client.post("/api/v1/rag/query", json={**body, "save_conversation": True})
+    assert created.status_code == 200, created.text
+    summary = created.json()["conversation"]
+    assert summary["title"] == body["question"]
+    follow_up = {
+        **body, "conversation_id": summary["id"], "question": "Can you explain again?",
+        "use_general_knowledge": True,
+    }
+    response = await client.post("/api/v1/rag/query", json=follow_up)
+    assert response.json()["conversation"]["id"] == summary["id"]
+    listing = (await client.get("/api/v1/rag/conversations")).json()
+    assert listing == [response.json()["conversation"]]
+
+    url = f"/api/v1/rag/conversations/{summary['id']}"
+    stored = (await client.get(url)).json()
+    assert stored["document_ids"] == [str(document_id)]
+    assert stored["use_general_knowledge"] is True
+    assert [entry["question"] for entry in stored["exchanges"]] == [
+        body["question"], follow_up["question"],
+    ]
+    assert stored["exchanges"][0]["response"]["citations"] == unsaved.json()["citations"]
+    assert stored["exchanges"][1]["response"]["general_knowledge"]
+
+    async def other_user() -> User:
+        return User(id=uuid4(), email="other@example.com", hashed_password="unused")
+
+    original_override = app.dependency_overrides[get_current_user]
+    app.dependency_overrides[get_current_user] = other_user
+    try:
+        assert (await client.get("/api/v1/rag/conversations")).json() == []
+        assert (await client.get(url)).status_code == 404
+        answer_service.called = False
+        assert (await client.post("/api/v1/rag/query", json=follow_up)).status_code == 404
+        assert answer_service.called is False
+    finally:
+        app.dependency_overrides[get_current_user] = original_override

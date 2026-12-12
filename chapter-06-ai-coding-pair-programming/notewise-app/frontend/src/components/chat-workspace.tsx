@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
+import { ChatHistory, isConversation, type ConversationSummary } from "@/components/chat-history";
 import { getGuestToken, getStoredAccessToken, useAuth } from "@/components/auth-provider";
 import { inputClass, studyRequest, type Course, type CourseList } from "@/lib/study";
 
@@ -80,7 +81,27 @@ function getApiError(value: unknown): string {
   return "Không thể thực hiện yêu cầu. Hãy thử lại.";
 }
 
-function isAnswer(value: unknown): value is { answer: string; citations: Citation[]; general_knowledge?: string | null } {
+interface ChatAnswer {
+  answer: string;
+  citations: Citation[];
+  general_knowledge?: string | null;
+  conversation?: ConversationSummary;
+  history_save_failed?: boolean;
+}
+
+interface SavedExchange {
+  question: string;
+  response: ChatAnswer;
+}
+
+interface SavedConversation extends ConversationSummary {
+  course_id: string | null;
+  document_ids: string[];
+  use_general_knowledge: boolean;
+  exchanges: SavedExchange[];
+}
+
+function isAnswer(value: unknown): value is ChatAnswer {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -89,8 +110,41 @@ function isAnswer(value: unknown): value is { answer: string; citations: Citatio
     "citations" in value &&
     Array.isArray(value.citations) &&
     value.citations.every(isCitation) &&
-    (!("general_knowledge" in value) || value.general_knowledge === null || typeof value.general_knowledge === "string")
+    (!("general_knowledge" in value) || value.general_knowledge === null || typeof value.general_knowledge === "string") &&
+    (!("conversation" in value) || isConversation(value.conversation)) &&
+    (!("history_save_failed" in value) || typeof value.history_save_failed === "boolean")
   );
+}
+
+function isSavedExchange(value: unknown): value is SavedExchange {
+  return typeof value === "object" && value !== null && "question" in value &&
+    typeof value.question === "string" && "response" in value && isAnswer(value.response);
+}
+
+function isSavedConversation(value: unknown): value is SavedConversation {
+  return isConversation(value) && "course_id" in value &&
+    (value.course_id === null || typeof value.course_id === "string") &&
+    "document_ids" in value && Array.isArray(value.document_ids) &&
+    value.document_ids.every((id: unknown) => typeof id === "string") &&
+    "use_general_knowledge" in value && typeof value.use_general_knowledge === "boolean" &&
+    "exchanges" in value && Array.isArray(value.exchanges) && value.exchanges.every(isSavedExchange);
+}
+
+function assistantMessage(id: string, answer: ChatAnswer): ChatMessage {
+  return {
+    id, role: "assistant", content: answer.answer, citations: answer.citations,
+    generalKnowledge: answer.general_knowledge ?? undefined,
+  };
+}
+
+async function requestConversation(path = "", signal?: AbortSignal): Promise<unknown> {
+  const token = getStoredAccessToken();
+  const response = await fetch(`${API_BASE_URL}/api/v1/rag/conversations${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  if (!response.ok) throw new Error("Không thể tải lịch sử trò chuyện.");
+  return response.json();
 }
 
 const guestUser = { id: "guest", email: "" };
@@ -111,6 +165,12 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
   const requestedQuestion = searchParams.get("q");
   const { user: account, isLoading, sessionError } = useAuth();
   const user = account ?? (getGuestToken() ? guestUser : null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [restoredScope, setRestoredScope] = useState<Pick<SavedConversation, "course_id"> | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -122,6 +182,68 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
 
   const transcript = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
+  const latestDocumentLoad = useRef(0);
+
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const data = await requestConversation("", signal);
+      if (!Array.isArray(data) || !data.every(isConversation)) throw new Error();
+      if (!signal?.aborted) setConversations((current) => {
+        const merged = [...current, ...data.filter((item) => !current.some(({ id }) => id === item.id))];
+        return merged.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
+      });
+    } catch {
+      if (!signal?.aborted) setHistoryError("Không thể tải lịch sử trò chuyện.");
+    } finally {
+      if (!signal?.aborted) setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!account) return;
+    const controller = new AbortController();
+    void loadHistory(controller.signal);
+    return () => controller.abort();
+  }, [account, loadHistory]);
+
+  async function openConversation(id: string) {
+    setOpeningId(id);
+    setHistoryError(null);
+    try {
+      const saved = await requestConversation(`/${encodeURIComponent(id)}`);
+      if (!isSavedConversation(saved)) throw new Error();
+      setConversationId(saved.id);
+      setIsLoadingDocuments(true);
+      setRestoredScope({ course_id: saved.course_id });
+      setCourseId(saved.course_id);
+      setSelectedDocumentIds(saved.document_ids);
+      setUseGeneralKnowledge(saved.use_general_knowledge);
+      setQuestion("");
+      setError(null);
+      setActiveCitation(null);
+      followLatest.current = true;
+      setMessages(saved.exchanges.flatMap(({ question, response }, index) => [
+        { id: `${saved.id}-${index}-user`, role: "user", content: question, citations: [] },
+        assistantMessage(`${saved.id}-${index}-assistant`, response),
+      ]));
+    } catch {
+      setHistoryError("Không thể mở cuộc trò chuyện. Hãy thử lại.");
+    } finally {
+      setOpeningId(null);
+    }
+  }
+
+  function newConversation() {
+    setConversationId(null);
+    setMessages([]);
+    setQuestion("");
+    setError(null);
+    setActiveCitation(null);
+    followLatest.current = true;
+    document.getElementById("chat-question")?.focus();
+  }
 
   useEffect(() => {
     const container = transcript.current;
@@ -140,6 +262,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
   }, [isLoading, router, sessionError, user]);
 
   const loadDocuments = useCallback(async () => {
+    const request = ++latestDocumentLoad.current;
     const token = getStoredAccessToken();
     if (!token) {
       setIsLoadingDocuments(false);
@@ -158,10 +281,13 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
       if (!Array.isArray(payload) || !payload.every(isDocumentItem)) {
         throw new Error("Phản hồi danh sách tài liệu không hợp lệ.");
       }
-      const resolvedCourseId = requestedCourseId ?? courseData.materials.find(({ id }) => id === requestedDocumentId)?.course_id ?? null;
+      if (request !== latestDocumentLoad.current) return;
+      const requestedSource = restoredScope ? null : requestedDocumentId;
+      const targetCourse = restoredScope ? restoredScope.course_id : requestedCourseId;
+      const resolvedCourseId = targetCourse ?? courseData.materials.find(({ id }) => id === requestedSource)?.course_id ?? null;
       const allowedIds = new Set(courseData.materials.filter((item) => resolvedCourseId
-        ? item.course_id === resolvedCourseId : item.id === requestedDocumentId).map(({ id }) => id));
-      const scoped = resolvedCourseId || requestedDocumentId ? payload.filter((item) => allowedIds.has(item.id)) : payload;
+        ? item.course_id === resolvedCourseId : item.id === requestedSource).map(({ id }) => id));
+      const scoped = resolvedCourseId || requestedSource ? payload.filter((item) => allowedIds.has(item.id)) : payload;
       setCourses(courseData.courses);
       setCourseId(resolvedCourseId);
       setDocuments(scoped);
@@ -170,20 +296,22 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
           scoped.filter((document) => document.status === "ready")
             .map((document) => document.id),
         );
-        if (requestedDocumentId && current.length === 0) {
-          return readyIds.has(requestedDocumentId) ? [requestedDocumentId] : [];
+        if (requestedSource && current.length === 0) {
+          return readyIds.has(requestedSource) ? [requestedSource] : [];
         }
         const stillReady = current.filter((id) => readyIds.has(id));
+        if (restoredScope) return stillReady;
         return stillReady.length > 0
           ? stillReady
           : resolvedCourseId || readyIds.size === 1 ? Array.from(readyIds) : [];
       });
     } catch (loadError) {
+      if (request !== latestDocumentLoad.current) return;
       setError(loadError instanceof Error ? loadError.message : "Không thể tải danh sách tài liệu.");
     } finally {
-      setIsLoadingDocuments(false);
+      if (request === latestDocumentLoad.current) setIsLoadingDocuments(false);
     }
-  }, [requestedDocumentId, requestedCourseId]);
+  }, [restoredScope, requestedDocumentId, requestedCourseId]);
 
   useEffect(() => {
     if (requestedQuestion) {
@@ -208,7 +336,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
   async function sendQuestion(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedQuestion = question.trim();
-    if (!trimmedQuestion || isSending) {
+    if (!trimmedQuestion || isSending || openingId) {
       return;
     }
     if (isLoadingDocuments) return;
@@ -243,6 +371,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
         },
         body: JSON.stringify({
           question: trimmedQuestion,
+          ...(account && { save_conversation: true, conversation_id: conversationId }),
           document_ids: selectedDocumentIds,
           course_id: activeCourse?.id,
           use_general_knowledge: useGeneralKnowledge,
@@ -258,16 +387,15 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
       if (!isAnswer(payload)) {
         throw new Error("Phản hồi câu trả lời không hợp lệ.");
       }
-      setMessages((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: payload.answer,
-          citations: payload.citations,
-          generalKnowledge: payload.general_knowledge ?? undefined,
-        },
-      ]);
+      setMessages((current) => [...current, assistantMessage(crypto.randomUUID(), payload)]);
+      if (payload.conversation) {
+        const saved = payload.conversation;
+        setConversationId(saved.id);
+        setConversations((current) => [saved, ...current.filter(({ id }) => id !== saved.id)]);
+        setHistoryError(null);
+      } else if (payload.history_save_failed) {
+        setHistoryError("Câu trả lời này chưa được lưu vào lịch sử.");
+      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Không thể lấy câu trả lời. Hãy thử lại.");
     } finally {
@@ -301,7 +429,12 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
       </section>
 
       <div className="grid gap-5 lg:h-[max(24rem,calc(100dvh-16rem))] lg:grid-cols-[270px_minmax(0,1fr)]">
-        <aside className="max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-line bg-white p-5 shadow-sm lg:max-h-none">
+        <div className="flex min-h-0 flex-col gap-4">
+          {account && <ChatHistory conversations={conversations} activeId={conversationId}
+            openingId={openingId} loading={historyLoading} error={historyError}
+            disabled={isSending || openingId !== null} onNew={newConversation}
+            onOpen={(id) => void openConversation(id)} onRetry={() => void loadHistory()} />}
+        <aside className="min-h-0 max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-line bg-white p-5 shadow-sm lg:max-h-none">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-semibold text-ink">Tài liệu nguồn</h2>
@@ -373,6 +506,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
             </>
           )}
         </aside>
+        </div>
 
         <section className="flex h-[max(24rem,72dvh)] min-h-0 flex-col overflow-hidden lg:h-full rounded-lg border border-line bg-white shadow-sm">
           <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
@@ -509,7 +643,7 @@ function CourseChat({ searchParams }: { searchParams: ReturnType<typeof useSearc
               />
               <button
                 type="submit"
-                disabled={isSending || question.trim().length === 0}
+                disabled={isSending || openingId !== null || isLoadingDocuments || question.trim().length === 0}
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-brand text-lg text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
                 aria-label="Gửi câu hỏi"
               >

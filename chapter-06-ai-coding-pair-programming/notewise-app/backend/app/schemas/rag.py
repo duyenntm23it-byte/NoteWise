@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ChatTurn(BaseModel):
@@ -15,6 +16,8 @@ class RagQuery(BaseModel):
 
     course_id: UUID | None = None
     use_general_knowledge: bool = False
+    conversation_id: UUID | None = None
+    save_conversation: bool = False
     history: list[ChatTurn] = Field(default_factory=list, max_length=6)
 
     @field_validator("question")
@@ -35,7 +38,37 @@ class CitationRead(BaseModel):
     content: str
 
 
+class ConversationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    updated_at: datetime
+
+    @field_validator("updated_at")
+    @classmethod
+    def normalize_time(cls, value: datetime) -> datetime:
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 class RagAnswer(BaseModel):
     answer: str
     citations: list[CitationRead]
     general_knowledge: str | None = None
+
+    conversation: ConversationSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    history_save_failed: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+class SavedExchange(BaseModel):
+    question: str
+    response: RagAnswer
+
+
+class ConversationDetail(ConversationSummary):
+    course_id: UUID | None
+    document_ids: list[UUID]
+    use_general_knowledge: bool
+    exchanges: list[SavedExchange]

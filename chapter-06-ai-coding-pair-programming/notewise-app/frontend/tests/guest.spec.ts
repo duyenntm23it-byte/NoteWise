@@ -39,7 +39,7 @@ test("uses a private guest session and keeps it through sign-in", async ({ page 
     name: "my-notes.txt", mimeType: "text/plain", buffer: Buffer.from("Tài liệu của khách."),
   });
   expect((await upload).headers().authorization).toBe(`Bearer ${guestToken}`);
-  await page.getByRole("link", { name: "Đăng nhập để lưu" }).click();
+  await page.getByRole("link", { name: "Đăng nhập", exact: true }).click();
   await page.getByLabel("Email").fill("learner@example.com");
   await page.getByLabel("Mật khẩu", { exact: true }).fill("example-password");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();

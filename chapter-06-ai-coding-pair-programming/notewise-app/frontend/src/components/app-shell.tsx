@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {!user ? (
           <Link href="/login" onClick={() => { if (getGuestToken()) requestGuestSave(); }}
             className="rounded-md bg-indigo-50 px-3 py-2 text-sm font-semibold text-brand md:mt-auto">
-            {getGuestToken() && !collapsed ? "Đăng nhập để lưu" : "Đăng nhập"}
+            Đăng nhập
           </Link>
         ) : <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "md:hidden" : ""} md:mt-auto md:w-full md:flex-wrap md:rounded-md md:bg-indigo-50 md:p-3`}>
           <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-indigo-200 text-xs font-bold uppercase text-brand">

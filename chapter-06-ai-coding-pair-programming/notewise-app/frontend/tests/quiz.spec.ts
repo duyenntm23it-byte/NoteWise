@@ -402,6 +402,8 @@ test("moves a legacy unassigned deck without losing the scored attempt", async (
   });
   await page.goto("/dashboard/quiz");
   await expect(page.getByRole("heading", { name: "Chưa gắn môn" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Lọc theo môn" })
+    .getByRole("option", { name: "Chưa gắn môn" })).toHaveCount(0);
   await page.getByRole("button", { name: "Gắn vào môn" }).click();
   await page.getByLabel("Tên môn mới").fill(course.name);
   await page.getByRole("button", { name: "Tạo môn mới", exact: true }).click();
