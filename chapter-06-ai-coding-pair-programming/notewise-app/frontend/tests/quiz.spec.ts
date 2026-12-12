@@ -112,6 +112,7 @@ function quizApi(submitResponse: MockResponse = { status: 200, body: quizAttempt
 async function openQuizPage(page: Parameters<typeof mockApi>[0], api: ApiMock): Promise<void> {
   await mockApi(page, api);
   await page.goto("/dashboard/quiz");
+  await page.locator("details:not([open]) > summary").first().click();
   await expect(page.getByRole("heading", { name: "Cell Biology Review" })).toBeVisible();
   await page.evaluate(() => { Math.random = () => 0.99; });
 }
@@ -405,6 +406,7 @@ test("moves a legacy unassigned deck without losing the scored attempt", async (
   await expect(page.getByRole("heading", { name: "Chưa gắn môn" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Lọc theo môn" })
     .getByRole("option", { name: "Chưa gắn môn" })).toHaveCount(0);
+  await page.locator("details:not([open]) > summary").first().click();
   await page.getByRole("button", { name: "Gắn vào môn" }).click();
   await page.getByLabel("Tên môn mới").fill(course.name);
   await page.getByRole("button", { name: "Tạo môn mới", exact: true }).click();
@@ -413,6 +415,7 @@ test("moves a legacy unassigned deck without losing the scored attempt", async (
   await page.getByRole("button", { name: "Lưu môn" }).click();
   expect((await moved).postDataJSON()).toEqual({ course_id: course.id });
   await expect(page.getByRole("heading", { name: course.name })).toBeVisible();
+  await page.locator("details:not([open]) > summary").first().click();
   await expect(page.getByText("Gần nhất · 1/5")).toBeVisible();
   await page.getByRole("button", { name: "Ôn 4 câu sai" }).click();
   await expect(page.getByText("Ôn lại câu sai", { exact: true })).toBeVisible();
@@ -438,6 +441,7 @@ test("offers one filter for matching course names and shows decks from each cour
   await filter.selectOption({ label: "AI4LIFE" });
   await expect(page.getByRole("heading", { name: "AI4LIFE" })).toBeVisible();
   await expect(page.getByRole("heading", { name: quizDetail.title })).toBeVisible();
+  await page.locator("details:not([open]) > summary").first().click();
   await expect(page.getByRole("heading", { name: "Bộ đề AI khác" })).toBeVisible();
   await expect(page.getByText("Đề chưa phân môn")).toHaveCount(0);
 });
@@ -561,6 +565,7 @@ test("guests can play but do not store a draft", async ({ page }) => {
   await page.goto("/dashboard/quiz");
   await expect(page.getByText("Đăng nhập để tiếp tục bài làm nếu bạn rời trang.")).toBeVisible();
   await page.evaluate(() => { Math.random = () => 0.99; });
+  await page.locator("details:not([open]) > summary").first().click();
   await startQuiz(page);
   await page.getByRole("radio").nth(1).locator("..").click();
   await page.getByRole("button", { name: "Đến câu 3" }).click();
@@ -570,4 +575,33 @@ test("guests can play but do not store a draft", async ({ page }) => {
   await page.evaluate(() => { Math.random = () => 0.99; });
   await startQuiz(page);
   await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+});
+
+
+test("remembers only the quiz groups opened by the learner", async ({ page }) => {
+  await mockApi(page, (url, method) => url.pathname === "/api/v1/quizzes/"
+    ? { status: 200, body: [
+      { ...quizSummaries[0], document_title: "Bài giảng.pdf" },
+      { ...quizSummaries[0], id: "second", title: "Đề ôn", document_title: "Đề cương.pdf" },
+    ] } : quizApi()(url, method));
+
+  await page.goto("/dashboard/quiz");
+  const first = page.locator("details").filter({ has: page.getByText("Bài giảng.pdf · 1 bài", { exact: true }) });
+  const second = page.locator("details").filter({ has: page.getByText("Đề cương.pdf · 1 bài", { exact: true }) });
+  await expect(first.locator("summary")).toBeVisible();
+  await expect(second.locator("summary")).toBeVisible();
+  await expect(first).not.toHaveAttribute("open", "");
+  await expect(second).not.toHaveAttribute("open", "");
+  await first.locator("summary").press("Enter");
+  await expect(first).toHaveAttribute("open", "");
+
+  const navigation = page.getByRole("navigation", { name: "Điều hướng chính" });
+  await navigation.getByRole("link", { name: "Hôm nay" }).click();
+  await navigation.getByRole("link", { name: "Kho đề" }).click();
+  await expect(first).toHaveAttribute("open", "");
+  await expect(second).not.toHaveAttribute("open", "");
+  await first.locator("summary").click();
+  await page.reload();
+  await expect(first.locator("summary")).toBeVisible();
+  await expect(first).not.toHaveAttribute("open", "");
 });

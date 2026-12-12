@@ -260,3 +260,31 @@ test("light and dark palettes keep navigation and review controls readable", asy
   await expect(page.getByRole("button", { name: "Sáng", exact: true })).toBeVisible();
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(13, 23, 39)");
 });
+
+
+test("displays the exam date as day/month/year and sends an ISO date", async ({ page }) => {
+  const course = { id: "cloud", name: "Điện toán đám mây", exam_date: "2026-12-14", daily_minutes: 30 };
+  await mockApi(page, (url, method) => {
+    if (url.pathname === "/api/v1/auth/me") return authMeResponse();
+    if (url.pathname === "/api/v1/courses/") {
+      return { status: 200, body: { courses: [course], materials: [] } };
+    }
+    if (url.pathname === "/api/v1/courses/cloud" && method === "PUT") {
+      return { status: 200, body: { ...course, exam_date: "2027-01-03" } };
+    }
+    return notFoundResponse();
+  });
+
+  await page.goto("/dashboard/courses?course=cloud");
+  await page.getByText("Cài đặt môn học", { exact: true }).click();
+  const date = page.getByLabel("Ngày thi", { exact: true });
+  await expect(date).toHaveValue("14/12/2026");
+  await date.fill("31/02/2027");
+  await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+  await expect(page.getByText(/Nhập ngày thi hợp lệ/)).toBeVisible();
+  await page.getByLabel("Chọn ngày thi từ lịch").fill("2027-01-03");
+  await expect(date).toHaveValue("03/01/2027");
+  const saved = page.waitForRequest((request) => request.method() === "PUT");
+  await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+  expect((await saved).postDataJSON()).toMatchObject({ exam_date: "2027-01-03" });
+});

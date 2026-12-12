@@ -235,6 +235,8 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
   const [newCourseName, setNewCourseName] = useState("");
   const [isCreatingCourse, setIsCreatingCourse] = useState(false);
   const [courseFilter, setCourseFilter] = useState("all");
+  const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+  const groupStorageKey = `notewise.quiz-groups.v1.${accountId ?? "guest"}`;
   const [courseEdit, setCourseEdit] = useState<{ quizId: string; courseId: string } | null>(null);
   const [isSavingCourse, setIsSavingCourse] = useState(false);
   const [mode, setMode] = useState<"ai" | "import">("ai");
@@ -257,6 +259,27 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(Boolean(!initialQuiz && (initialCreate || (documentId && !practice))));
   const [error, setError] = useState<string | null>(null);
   const [focusedQuizId, setFocusedQuizId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(groupStorageKey) ?? "[]");
+      setExpandedGroups(Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : []);
+    } catch {
+      setExpandedGroups([]);
+    }
+  }, [groupStorageKey]);
+
+  function toggleGroup(key: string) {
+    const next = expandedGroups.includes(key)
+      ? expandedGroups.filter((item) => item !== key)
+      : [...expandedGroups, key];
+    setExpandedGroups(next);
+    try {
+      sessionStorage.setItem(groupStorageKey, JSON.stringify(next));
+    } catch {
+      // Groups can still be toggled in the current view.
+    }
+  }
 
   const readyDocuments = useMemo(
     () => documents.filter((document) =>
@@ -831,30 +854,23 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       )}
 
       {view === "library" && !practice && (
-        <section>
-          <div className="mb-4 flex items-end justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-ink">Kho đề</h2>
-              <p className="mt-1 text-sm text-slate-500">Mỗi lượt làm bài sẽ xáo thứ tự câu hỏi.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => { setError(null); void loadLibrary(); }}
+        <section aria-label="Bộ đề đã lưu">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            {!courseId && quizzes.length > 0 && (
+              <label className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                Lọc theo môn
+                <select className={inputClass} value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
+                  <option value="all">Tất cả môn</option>
+                  {[...filterOptions].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                </select>
+              </label>
+            )}
+            <button type="button" onClick={() => { setError(null); void loadLibrary(); }}
               disabled={isLoadingLibrary || deletingQuizId !== null}
-              className="rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 disabled:opacity-50"
-            >
+              className="ml-auto rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 disabled:opacity-50">
               Làm mới
             </button>
           </div>
-          {!courseId && quizzes.length > 0 && (
-            <label className="mb-4 flex w-fit flex-wrap items-center gap-2 text-sm font-semibold">
-              Lọc theo môn
-              <select className={inputClass} value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}>
-                <option value="all">Tất cả môn</option>
-                {[...filterOptions].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-              </select>
-            </label>
-          )}
           {isLoadingLibrary ? (
             <div className="rounded-lg border border-line bg-white px-6 py-12 text-center text-sm text-slate-500">
               Đang tải danh sách quiz…
@@ -870,13 +886,18 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
               </p>
             </div>
           ) : (
-            <div className="space-y-5">
+            <div className="space-y-7">
               {groupQuizLibrary(visibleQuizzes, courseKeys).map(([id, course]) => (
                 <section key={id} className="space-y-3">
-                  <h3 className="font-bold">{course.name}</h3>
-                  {Array.from(course.groups.entries(), ([groupId, group]) => (
-                    <details key={groupId} open={group.quizzes.length === 1 || Boolean(accountId && group.quizzes.some(({ id }) => readQuizDraft(accountId, id)))} className="rounded-lg border border-line bg-white p-4">
-                      <summary className="cursor-pointer break-words font-semibold text-brand">{group.name} · {group.quizzes.length} bài</summary>
+                  <h2 className="text-xl font-bold text-ink sm:text-2xl">{course.name}</h2>
+                  {Array.from(course.groups.entries(), ([groupId, group]) => {
+                    const key = JSON.stringify([id, groupId]);
+                    return (
+                    <details key={groupId} open={expandedGroups.includes(key)} className="rounded-lg border border-line bg-white p-4">
+                      <summary className="cursor-pointer break-words text-base font-semibold text-brand"
+                        onClick={(event) => { event.preventDefault(); toggleGroup(key); }}>
+                        {group.name} · {group.quizzes.length} bài
+                      </summary>
                       <ul className="mt-3 divide-y divide-line">
               {group.quizzes.map((item) => (
                 <li key={item.id}>
@@ -967,7 +988,8 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
               ))}
                       </ul>
                     </details>
-                  ))}
+                    );
+                  })}
                 </section>
               ))}
             </div>

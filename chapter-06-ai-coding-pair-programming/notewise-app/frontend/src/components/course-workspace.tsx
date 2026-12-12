@@ -44,15 +44,21 @@ export function CourseWorkspace({ courseId, tab, focus, create, returnToGuestSav
   async function saveCourse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const dateText = String(form.get("exam_date") ?? "").trim();
+    const examDate = parseExamDate(dateText);
+    setNotice("");
+    if (dateText && !examDate) {
+      setError("Nhập ngày thi hợp lệ theo định dạng ngày/tháng/năm, ví dụ 14/12/2026.");
+      return;
+    }
     setPending(true);
     setError("");
-    setNotice("");
     try {
       const course = await studyRequest<Course>(selected ? `/${selected.id}` : "/", {
         method: selected ? "PUT" : "POST",
         body: {
           name: String(form.get("name") ?? ""),
-          exam_date: String(form.get("exam_date") ?? "") || null,
+          exam_date: examDate,
           daily_minutes: selected?.daily_minutes ?? 30,
         },
       });
@@ -269,7 +275,20 @@ export function CourseWorkspace({ courseId, tab, focus, create, returnToGuestSav
   );
 }
 
+function formatExamDate(iso: string) {
+  return iso.split("-").reverse().join("/");
+}
+
+function parseExamDate(value: string) {
+  const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!parts || parts[3] === "0000") return null;
+  const iso = `${parts[3]}-${parts[2]}-${parts[1]}`;
+  const date = new Date(iso);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
 function CourseForm({ course, pending, onSubmit }: { course?: Course; pending: boolean; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  const [dateText, setDateText] = useState(() => formatExamDate(course?.exam_date ?? ""));
   return (
     <form onSubmit={onSubmit} className="mt-5">
       <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
@@ -277,10 +296,23 @@ function CourseForm({ course, pending, onSubmit }: { course?: Course; pending: b
           Tên môn học
           <input name="name" required maxLength={100} defaultValue={course?.name} className={inputClass} />
         </label>
-        <label className="grid gap-1.5 text-sm font-medium">
-          Ngày thi
-          <input name="exam_date" type="date" defaultValue={course?.exam_date ?? ""} className={inputClass} />
-        </label>
+        <div className="grid gap-1.5 text-sm font-medium">
+          <label htmlFor="course-exam-date">Ngày thi</label>
+          <div className="relative rounded-md focus-within:ring-2 focus-within:ring-brand">
+            <input id="course-exam-date" name="exam_date" type="text" placeholder="dd/mm/yyyy"
+              value={dateText} maxLength={10} onChange={(event) => setDateText(event.target.value)}
+              className={`w-full pr-11 ${inputClass}`} />
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              className="pointer-events-none absolute right-3 top-1/2 size-5 -translate-y-1/2 text-brand">
+              <rect x="4" y="6" width="16" height="15" rx="2" />
+              <path d="M4 11h16M8 3v5m8-5v5" />
+            </svg>
+            <input type="date" aria-label="Chọn ngày thi từ lịch"
+              value={parseExamDate(dateText) ?? ""}
+              onChange={(event) => setDateText(formatExamDate(event.target.value))}
+              className="absolute inset-y-0 right-0 w-11 cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full" />
+          </div>
+        </div>
         <button type="submit" className={`mt-2 ${buttonClass}`}>{pending ? "Đang lưu…" : course ? "Lưu thay đổi" : "Tạo môn học"}</button>
       </fieldset>
     </form>
