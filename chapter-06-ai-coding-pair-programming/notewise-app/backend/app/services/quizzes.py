@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from textwrap import wrap
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import ValidationError
 from sqlalchemy import delete, select
@@ -539,41 +539,54 @@ async def submit_quiz_answers(
     user_id: UUID,
     quiz_id: UUID,
     answers: list[SubmittedAnswer],
+    submission_id: UUID | None = None,
 ) -> QuizAttemptRead:
-    quiz = await session.scalar(
-        select(Quiz)
-        .options(selectinload(Quiz.questions), selectinload(Quiz.document))
-        .where(Quiz.id == quiz_id, Quiz.user_id == user_id)
-    )
-    if quiz is None:
-        raise LookupError("Quiz not found.")
-
-    selected = {str(answer.question_id): answer.selected_index for answer in answers}
-    if selected.keys() - {str(question.id) for question in quiz.questions}:
-        raise QuizQuestionNotInQuiz("One or more submitted questions do not belong to this quiz.")
-
-    result_items = _grade_questions(quiz, selected)
-    score = sum(item.is_correct for item in result_items)
-    stored_answers = [
-        {"question_id": str(item.question_id), "selected_index": item.selected_index}
-        for item in result_items
-    ]
-    total = quiz.total_questions
-    persisted_quiz_id = quiz.id
-    await session.commit()
-    attempt = QuizAttempt(
-        quiz_id=persisted_quiz_id,
-        user_id=user_id,
-        score=score,
-        answers=stored_answers,
+    attempt_id = (
+        uuid5(user_id, f"quiz:{quiz_id}:submission:{submission_id}") if submission_id else None
     )
     async with session.begin():
-        persisted_quiz = await session.scalar(
-            select(Quiz).where(Quiz.id == quiz_id, Quiz.user_id == user_id).with_for_update()
+        quiz = await session.scalar(
+            select(Quiz)
+            .options(selectinload(Quiz.questions), selectinload(Quiz.document))
+            .where(Quiz.id == quiz_id, Quiz.user_id == user_id)
+            .with_for_update()
         )
-        if persisted_quiz is None:
+        if quiz is None:
             raise LookupError("Quiz not found.")
-        attempt.completed_at = datetime.now(UTC)
+        selected = {str(answer.question_id): answer.selected_index for answer in answers}
+        if selected.keys() - {str(question.id) for question in quiz.questions}:
+            raise QuizQuestionNotInQuiz(
+                "One or more submitted questions do not belong to this quiz."
+            )
+
+        # Retrying the same draft after a lost response returns the original submission.
+        if attempt_id is not None:
+            existing = await session.scalar(select(QuizAttempt).where(
+                QuizAttempt.id == attempt_id,
+                QuizAttempt.quiz_id == quiz_id,
+                QuizAttempt.user_id == user_id,
+            ))
+            if existing is not None:
+                return QuizAttemptRead(
+                    attempt_id=existing.id, score=existing.score, total=quiz.total_questions,
+                    results=_grade_questions(quiz, selected_answers(existing.answers)),
+                )
+
+        results = _grade_questions(quiz, selected)
+        score = sum(item.is_correct for item in results)
+        attempt = QuizAttempt(
+            id=attempt_id,
+            quiz_id=quiz.id,
+            user_id=user_id,
+            score=score,
+            answers=[
+                {"question_id": str(item.question_id), "selected_index": item.selected_index}
+                for item in results
+            ],
+            completed_at=datetime.now(UTC),
+        )
         session.add(attempt)
         await session.flush()
-    return QuizAttemptRead(attempt_id=attempt.id, score=score, total=total, results=result_items)
+        return QuizAttemptRead(
+            attempt_id=attempt.id, score=score, total=quiz.total_questions, results=results,
+        )

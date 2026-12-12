@@ -183,6 +183,7 @@ async def submit_quiz(
             user_id=current_user.id,
             quiz_id=quiz_id,
             answers=payload.answers,
+            submission_id=payload.submission_id,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

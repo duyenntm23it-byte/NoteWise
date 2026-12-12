@@ -828,3 +828,20 @@ async def test_multi_pdf_exam_preserves_both_sources(quiz_client) -> None:
     assert {item["source_document_title"] for item in result.json()["results"]} == {
         "Biology notes.pdf", "Second chapter.pdf",
     }
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_saved_draft_does_not_create_another_attempt(quiz_client) -> None:
+    client, _, document_id, _, _, _, _ = quiz_client
+    quiz = await create_quiz(client, document_id)
+    url = f"/api/v1/quizzes/{quiz['id']}/submit"
+    submission_id = str(uuid4())
+    choice = {"question_id": quiz["questions"][0]["id"], "selected_index": 0}
+    first = await client.post(url, json={"submission_id": submission_id, "answers": [choice]})
+    assert first.status_code == 200, first.text
+
+    retry = await client.post(url, json={"submission_id": submission_id, "answers": []})
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == first.json()
+    summary = await client.get("/api/v1/analytics/summary")
+    assert summary.json()["total_attempts"] == 1

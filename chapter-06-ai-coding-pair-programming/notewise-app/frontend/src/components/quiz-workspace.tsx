@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { getGuestToken, getStoredAccessToken, useAuth } from "@/components/auth-provider";
 import { QuizSourcePanel, type QuizSource } from "@/components/quiz-source-panel";
+import { clearQuizDraft, createQuizDraft, readQuizDraft, updateQuizDraft, type QuizProgress } from "@/lib/quiz-draft";
 import { completeReview, loadQuizLibrary, missedQuestions, quizApiUrl, quizLibraryHref, type QuizSummary } from "@/lib/quiz-library";
 import { buttonClass, courseHref, inputClass, secondaryButton, sourceLabel, studyRequest, type CourseList, type PracticeTarget } from "@/lib/study";
 
@@ -67,6 +68,15 @@ interface DraftQuestion {
 
 type QuizView = "library" | "play" | "result";
 type QuizOpenMode = "play" | "review" | "result";
+
+const emptyProgress: QuizProgress = { answers: {}, flaggedQuestions: [], currentIndex: 0 };
+
+function setQuizLocation(mode: "play" | "result", quizId: string) {
+  const url = new URL(window.location.href);
+  for (const param of ["play", "result", "review", "new"]) url.searchParams.delete(param);
+  url.searchParams.set(mode, quizId);
+  window.history.replaceState(null, "", url);
+}
 
 function shuffleQuestions(questions: QuizQuestion[]) {
   const shuffled = [...questions];
@@ -208,8 +218,10 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
 }) {
   const initialQuizId = initialQuiz?.id;
   const initialMode = initialQuiz?.mode;
+  const isFocusedPractice = Boolean(practice);
   const router = useRouter();
   const { user: account, isLoading, sessionError } = useAuth();
+  const accountId = account?.id;
   const user = account ?? (getGuestToken() ? guestUser : null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
@@ -230,19 +242,19 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
   const [importStats, setImportStats] = useState("");
   const [original, setOriginal] = useState<{ quiz: QuizDetail; attempt: QuizAttempt } | null>(null);
   const [quiz, setQuiz] = useState<QuizDetail | null>(null);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [flaggedQuestions, setFlaggedQuestions] = useState<Set<string>>(() => new Set());
+  const [progress, setProgress] = useState<QuizProgress>(emptyProgress);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const { answers, flaggedQuestions, currentIndex } = progress;
   const [attempt, setAttempt] = useState<QuizAttempt | null>(null);
   const [selectedSource, setSelectedSource] = useState<{ attempt: QuizAttempt; source: QuizSource } | null>(null);
   const openSource = selectedSource && selectedSource.attempt === attempt ? selectedSource.source : null;
   const [view, setView] = useState<QuizView>("library");
-  const [currentIndex, setCurrentIndex] = useState(0);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isOpeningQuiz, setIsOpeningQuiz] = useState(false);
   const [deletingQuizId, setDeletingQuizId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGeneratorOpen, setIsGeneratorOpen] = useState(Boolean(initialCreate || (documentId && !practice)));
+  const [isGeneratorOpen, setIsGeneratorOpen] = useState(Boolean(!initialQuiz && (initialCreate || (documentId && !practice))));
   const [error, setError] = useState<string | null>(null);
   const [focusedQuizId, setFocusedQuizId] = useState<string | null>(null);
 
@@ -264,7 +276,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
     courseMaterials.some((item) => item.id === doc.id && item.course_id === sourceCourse)
   ) : [];
   const currentQuestion = quiz?.questions[currentIndex];
-  const isCurrentQuestionFlagged = currentQuestion ? flaggedQuestions.has(currentQuestion.id) : false;
+  const isCurrentQuestionFlagged = currentQuestion ? flaggedQuestions.includes(currentQuestion.id) : false;
   const focusDocument = readyDocuments.find(({ id }) => id === practice?.document_id);
   const filterCourses = new Map(courses.map(({ id, name }) => [id, name]));
   for (const { course_id, course_name } of quizzes) {
@@ -336,15 +348,45 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
     }
   }, [loadLibrary, user]);
 
-  const startPlayer = useCallback((next: QuizDetail) => {
-    setQuiz({ ...next, questions: shuffleQuestions(next.questions) });
-    setAnswers({});
-    setFlaggedQuestions(new Set());
+  const startPlayer = useCallback((next: QuizDetail, saveProgress = true) => {
+    const owner = saveProgress ? accountId : undefined;
+    const saved = owner ? readQuizDraft(owner, next.id) : null;
+    const byId = new Map(next.questions.map((question) => [question.id, question]));
+    const ordered = saved?.questionIds.flatMap((id) => {
+      const question = byId.get(id);
+      return question ? [question] : [];
+    });
+    const canResume = saved && ordered && ordered.length === next.questions.length &&
+      saved.questionIds.length === next.questions.length;
+    const questions = canResume ? ordered : shuffleQuestions(next.questions);
+    const nextProgress: QuizProgress = canResume ? {
+      currentIndex: saved.currentIndex,
+      flaggedQuestions: saved.flaggedQuestions,
+      answers: Object.fromEntries(Object.entries(saved.answers)
+        .filter(([id, choice]) => choice < (byId.get(id)?.options.length ?? 0))),
+    } : emptyProgress;
+    const id = canResume ? saved.id
+      : owner ? createQuizDraft(owner, next.id, questions.map((question) => question.id), nextProgress) : null;
+
+    setQuiz({ ...next, questions });
+    setProgress(nextProgress);
+    setDraftId(id);
     setAttempt(null);
-    setCurrentIndex(0);
     setError(null);
     setView("play");
-  }, []);
+    if (id) setQuizLocation("play", next.id);
+  }, [accountId]);
+
+  function changeProgress(update: (current: QuizProgress) => QuizProgress) {
+    if (isSubmitting) return;
+    const saved = accountId && quiz && draftId
+      ? updateQuizDraft(accountId, quiz.id, draftId, update) : undefined;
+    setProgress(saved ?? update(progress));
+  }
+
+  function goToQuestion(index: number) {
+    changeProgress((current) => ({ ...current, currentIndex: index }));
+  }
 
   const openQuiz = useCallback(async (quizId: string, openMode: QuizOpenMode = "play", signal?: AbortSignal) => {
     const token = getStoredAccessToken();
@@ -376,7 +418,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
         const review = openMode === "review" ? reviewQuiz(payload, latest) : null;
         if (review?.questions.length) {
           setOriginal({ quiz: payload, attempt: latest });
-          startPlayer(review);
+          startPlayer(review, false);
         } else {
           setOriginal(null);
           setQuiz(payload);
@@ -385,6 +427,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
         }
       } else if (!signal?.aborted) {
         setOriginal(null);
+        setFocusedQuizId(isFocusedPractice ? payload.id : null);
         startPlayer(payload);
       }
     } catch (openError) {
@@ -392,7 +435,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
     } finally {
       if (!signal?.aborted) setIsOpeningQuiz(false);
     }
-  }, [router, startPlayer]);
+  }, [router, startPlayer, isFocusedPractice]);
 
   useEffect(() => {
     if (!user || !initialQuizId || !initialMode) return;
@@ -417,6 +460,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       if (!response.ok && response.status !== 404) {
         throw new Error(getApiError(await readPayload(response), response.status));
       }
+      if (accountId) clearQuizDraft(accountId, item.id);
       setQuizzes((items) => items.filter(({ id }) => id !== item.id));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Không thể xóa bộ đề.");
@@ -632,7 +676,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
     const review = reviewQuiz(quiz, attempt);
     if (!review.questions.length) return;
     if (!original) setOriginal({ quiz, attempt });
-    startPlayer(review);
+    startPlayer(review, false);
   }
 
   async function submitQuiz() {
@@ -667,6 +711,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          ...(draftId && { submission_id: draftId }),
           answers: quiz.questions.map((question) => ({
             question_id: question.id,
             selected_index: answers[question.id] ?? null,
@@ -684,11 +729,18 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
       const results = [...payload.results].sort((left, right) =>
         (positions.get(left.question_id) ?? 0) - (positions.get(right.question_id) ?? 0),
       );
+      if (accountId && draftId) {
+        clearQuizDraft(accountId, quiz.id, draftId);
+        setDraftId(null);
+        setQuizLocation("result", quiz.id);
+      }
       setAttempt({ ...payload, results });
       setView("result");
       void loadLibrary();
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Không thể nộp quiz. Hãy thử lại.");
+      setError(submitError instanceof TypeError
+        ? "Không thể kết nối. Hãy thử nộp lại khi có mạng."
+        : submitError instanceof Error ? submitError.message : "Không thể nộp quiz. Hãy thử lại.");
     } finally {
       setIsSubmitting(false);
     }
@@ -725,6 +777,9 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500 sm:text-base">
             Chọn bộ đề đã lưu để làm bài hoặc ôn lại các câu sai.
           </p>
+          {!account && view !== "result" && (
+            <p className="mt-2 text-sm text-slate-600">Đăng nhập để tiếp tục bài làm nếu bạn rời trang.</p>
+          )}
         </div>
         {view === "library" && !practice && (
           <div className="flex flex-wrap gap-2"><button
@@ -820,7 +875,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                 <section key={id} className="space-y-3">
                   <h3 className="font-bold">{course.name}</h3>
                   {Array.from(course.groups.entries(), ([groupId, group]) => (
-                    <details key={groupId} open={group.quizzes.length === 1} className="rounded-lg border border-line bg-white p-4">
+                    <details key={groupId} open={group.quizzes.length === 1 || Boolean(accountId && group.quizzes.some(({ id }) => readQuizDraft(accountId, id)))} className="rounded-lg border border-line bg-white p-4">
                       <summary className="cursor-pointer break-words font-semibold text-brand">{group.name} · {group.quizzes.length} bài</summary>
                       <ul className="mt-3 divide-y divide-line">
               {group.quizzes.map((item) => (
@@ -852,7 +907,8 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                       disabled={isOpeningQuiz || deletingQuizId !== null}
                       className="inline-flex w-fit items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand transition hover:bg-indigo-50 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:opacity-50"
                     >
-                      {isOpeningQuiz ? "Đang mở…" : item.latest_score === null ? "Làm bài" : "Làm lại bộ đề"}
+                      {isOpeningQuiz ? "Đang mở…" : accountId && readQuizDraft(accountId, item.id)
+                        ? "Tiếp tục làm bài" : item.latest_score === null ? "Làm bài" : "Làm lại bộ đề"}
                       <span aria-hidden="true">→</span>
                     </button>
                     {missedQuestions(item) > 0 && <button type="button" className={secondaryButton}
@@ -947,12 +1003,13 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
             <div className="mt-4 flex flex-wrap gap-2" aria-label="Chọn câu hỏi">
               {quiz.questions.map((question, index) => {
                 const isAnswered = answers[question.id] !== undefined;
-                const isFlagged = flaggedQuestions.has(question.id);
+                const isFlagged = flaggedQuestions.includes(question.id);
                 return (
                   <button
                     key={question.id}
                     type="button"
-                    onClick={() => setCurrentIndex(index)}
+                    onClick={() => goToQuestion(index)}
+                    disabled={isSubmitting}
                     aria-label={`Đến câu ${index + 1}`}
                     aria-description={`${isAnswered ? "Đã trả lời" : "Chưa trả lời"}${isFlagged ? ", đã gắn cờ" : ""}`}
                     aria-current={index === currentIndex ? "step" : undefined}
@@ -985,14 +1042,13 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                 type="button"
                 aria-label="Gắn cờ câu này"
                 aria-pressed={isCurrentQuestionFlagged}
-                onClick={() => {
-                  setFlaggedQuestions((current) => {
-                    const next = new Set(current);
-                    if (next.has(currentQuestion.id)) next.delete(currentQuestion.id);
-                    else next.add(currentQuestion.id);
-                    return next;
-                  });
-                }}
+                disabled={isSubmitting}
+                onClick={() => changeProgress((current) => ({
+                  ...current,
+                  flaggedQuestions: current.flaggedQuestions.includes(currentQuestion.id)
+                    ? current.flaggedQuestions.filter((id) => id !== currentQuestion.id)
+                    : [...current.flaggedQuestions, currentQuestion.id],
+                }))}
                 className={`rounded-md border px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
                   isCurrentQuestionFlagged
                     ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
@@ -1023,9 +1079,10 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                       name={`question-${currentQuestion.id}`}
                       value={index}
                       checked={isSelected}
-                      onChange={() =>
-                        setAnswers((current) => ({ ...current, [currentQuestion.id]: index }))
-                      }
+                      disabled={isSubmitting}
+                      onChange={() => changeProgress((current) => ({
+                        ...current, answers: { ...current.answers, [currentQuestion.id]: index },
+                      }))}
                       className="sr-only"
                     />
                     <span
@@ -1046,7 +1103,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
           <footer className="flex items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-5 py-4 sm:px-8">
             <button
               type="button"
-              onClick={() => setCurrentIndex((index) => Math.max(0, index - 1))}
+              onClick={() => goToQuestion(currentIndex - 1)}
               disabled={currentIndex === 0 || isSubmitting}
               className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -1055,7 +1112,8 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
             {currentIndex < quiz.total_questions - 1 ? (
               <button
                 type="button"
-                onClick={() => setCurrentIndex((index) => Math.min(quiz.total_questions - 1, index + 1))}
+                onClick={() => goToQuestion(currentIndex + 1)}
+                disabled={isSubmitting}
                 className="rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               >
                 Câu tiếp →
@@ -1104,7 +1162,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                 onClick={retryQuiz}
                 className="rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               >
-                Làm lại bộ đề
+                {accountId && readQuizDraft(accountId, quiz.id) ? "Tiếp tục làm bài" : "Làm lại bộ đề"}
               </button>
               <Link href={quizLibraryHref(courseId)} className={secondaryButton} onClick={() => {
                 setView("library");

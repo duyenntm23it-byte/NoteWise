@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useAuth } from "@/components/auth-provider";
+import { readQuizDraft } from "@/lib/quiz-draft";
 import { hasCompletedReview, isFullDeck, loadQuizLibrary, missedQuestions, quizLibraryHref, quizResultHref, quizReviewHref, type QuizSummary } from "@/lib/quiz-library";
 import { buttonClass, linkClass, panelClass } from "@/lib/study";
 
 export function CourseDeckProgress({ courseId }: { courseId: string }) {
+  const { user } = useAuth();
   const [decks, setDecks] = useState<QuizSummary[] | null>(null);
   const [error, setError] = useState(false);
   const [request, setRequest] = useState(0);
@@ -40,6 +43,7 @@ export function CourseDeckProgress({ courseId }: { courseId: string }) {
         ) : (
           <ul className="mt-3 divide-y divide-line">
             {decks.map((deck) => {
+              const resume = user && readQuizDraft(user.id, deck.id);
               const missed = hasCompletedReview(deck.latest_attempt_id) ? 0 : missedQuestions(deck);
               return (
                 <li key={deck.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
@@ -49,8 +53,8 @@ export function CourseDeckProgress({ courseId }: { courseId: string }) {
                       {deck.latest_score === null ? "Chưa làm đề" : `${deck.latest_score}/${deck.total_questions} câu đúng`}
                     </p>
                   </div>
-                  {deck.latest_score === null ? (
-                    <Link className={buttonClass} href={`/dashboard/quiz?${new URLSearchParams({ course: courseId, play: deck.id })}`}>Làm đề</Link>
+                  {resume || deck.latest_score === null ? (
+                    <Link className={buttonClass} href={`/dashboard/quiz?${new URLSearchParams({ course: courseId, play: deck.id })}`}>{resume ? "Tiếp tục làm bài" : "Làm đề"}</Link>
                   ) : missed > 0 ? (
                     <Link className={buttonClass} href={quizReviewHref(deck)}>Ôn lại {missed} câu sai</Link>
                   ) : (

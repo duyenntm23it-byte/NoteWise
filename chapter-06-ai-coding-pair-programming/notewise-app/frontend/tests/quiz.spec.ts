@@ -239,6 +239,7 @@ test("flags unanswered questions while keeping scoring and review independent", 
   const submission = page.waitForRequest((request) => request.url().endsWith("/submit"));
   await submitFromLastQuestion(page);
   expect((await submission).postDataJSON()).toEqual({
+    submission_id: expect.any(String),
     answers: questions.map(({ id }, index) => ({ question_id: id, selected_index: selected[index] })),
   });
   await expect(page.getByText("3 / 5", { exact: true })).toBeVisible();
@@ -501,4 +502,72 @@ test("sends signed-in users without a course to the course creation page", async
   await expect(dialog.getByLabel("Tải PDF đề có sẵn")).toBeDisabled();
   await dialog.getByRole("link", { name: "Đến Môn học" }).click();
   await expect(page.getByRole("heading", { name: "Tạo môn học" })).toBeVisible();
+});
+
+
+test("resumes the same shuffled quiz after reload and keeps a draft until submission succeeds", async ({ page }) => {
+  await openQuizPage(page, quizApi());
+  await page.route("**/submit", async (route) => {
+    if (route.request().method() === "POST") await route.abort("internetdisconnected");
+    else await route.fallback();
+  });
+  await page.evaluate(() => { Math.random = () => 0; });
+  await page.getByRole("button", { name: "Làm lại bộ đề" }).click();
+  const question = page.getByRole("heading", { name: /^Question \d+\?$/ });
+  await expect(question).toBeVisible();
+  const first = await question.textContent();
+  await page.getByRole("radio").nth(1).locator("..").click();
+  await page.getByRole("button", { name: "Gắn cờ câu này" }).click();
+  await page.getByRole("button", { name: "Đến câu 3" }).click();
+  const third = await question.textContent();
+  await expect(page).toHaveURL(/\?play=/);
+
+  await page.reload();
+  await expect(question).toHaveText(third ?? "");
+  await expect(page.getByRole("button", { name: "Đến câu 3" })).toHaveAttribute("aria-current", "step");
+  await page.getByRole("button", { name: "Đến câu 1" }).click();
+  await expect(question).toHaveText(first ?? "");
+  await expect(page.getByRole("radio").nth(1)).toBeChecked();
+  await expect(page.getByRole("button", { name: "Gắn cờ câu này" })).toHaveAttribute("aria-pressed", "true");
+
+  const firstSubmit = page.waitForRequest((request) => request.url().endsWith("/submit"));
+  await submitFromLastQuestion(page);
+  const submissionId = (await firstSubmit).postDataJSON().submission_id;
+  expect(submissionId).toEqual(expect.any(String));
+  await expect(page.getByText("Không thể kết nối. Hãy thử nộp lại khi có mạng.")).toBeVisible();
+  await page.unroute("**/submit");
+  const navigation = page.getByRole("navigation", { name: "Điều hướng chính" });
+  await navigation.getByRole("link", { name: "Hôm nay" }).click();
+  await navigation.getByRole("link", { name: "Kho đề" }).click();
+  await page.getByRole("button", { name: "Tiếp tục làm bài" }).click();
+  await expect(page.getByRole("button", { name: "Đến câu 5" })).toHaveAttribute("aria-current", "step");
+  const retry = page.waitForRequest((request) => request.url().endsWith("/submit"));
+  await page.getByRole("button", { name: "Nộp bài", exact: true }).click();
+  expect((await retry).postDataJSON().submission_id).toEqual(submissionId);
+  await expect(page.getByText("1 / 5", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\?result=/);
+  await page.getByRole("link", { name: "Về kho đề" }).click();
+  await expect(page.getByRole("button", { name: "Làm lại bộ đề" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tiếp tục làm bài" })).toHaveCount(0);
+});
+
+test("guests can play but do not store a draft", async ({ page }) => {
+  await mockApi(page, (url, method) => {
+    if (url.pathname === "/api/v1/auth/guest") {
+      return { status: 201, body: { token_type: "bearer", access_token: "guest.test" } };
+    }
+    return quizApi()(url, method);
+  }, false);
+  await page.goto("/dashboard/quiz");
+  await expect(page.getByText("Đăng nhập để tiếp tục bài làm nếu bạn rời trang.")).toBeVisible();
+  await page.evaluate(() => { Math.random = () => 0.99; });
+  await startQuiz(page);
+  await page.getByRole("radio").nth(1).locator("..").click();
+  await page.getByRole("button", { name: "Đến câu 3" }).click();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("notewise.quiz-draft")))).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Tiếp tục làm bài" })).toHaveCount(0);
+  await page.evaluate(() => { Math.random = () => 0.99; });
+  await startQuiz(page);
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
 });

@@ -132,6 +132,7 @@ class SubmittedAnswer(BaseModel):
 
 class QuizSubmitRequest(BaseModel):
     answers: list[SubmittedAnswer] = Field(max_length=50)
+    submission_id: UUID | None = None
 
     @model_validator(mode="after")
     def question_ids_must_be_unique(self) -> "QuizSubmitRequest":
