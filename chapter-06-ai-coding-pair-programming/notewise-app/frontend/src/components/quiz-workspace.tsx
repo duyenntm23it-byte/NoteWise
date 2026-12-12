@@ -257,6 +257,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
   const sourceCourse = courseMaterials.find(({ id }) => id === selectedDocumentId)?.course_id;
   const sourceOptions = mode === "ai" ? readyDocuments
     : readyDocuments.filter((document) => /\.pdf$/i.test(document.title));
+  const needsCourse = Boolean(account && (mode === "import" || !sourceCourse) && !quizCourseId);
   const chosenSource = sourceOptions.find(({ id }) => id === selectedDocumentId);
   const additionalPdfs = sourceCourse ? documents.filter((doc) =>
     doc.id !== selectedDocumentId && doc.status === "ready" &&
@@ -424,7 +425,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
     }
   }
 
-  async function createQuizCourse(forQuizId?: string) {
+  async function createQuizCourse(forQuizId: string) {
     const name = newCourseName.trim();
     if (!name || isCreatingCourse) return;
     if (filterOptions.has(courseFilterKey(name))) {
@@ -438,11 +439,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
         method: "POST", body: { name },
       });
       setCourses((items) => [...items, course]);
-      if (forQuizId) {
-        setCourseEdit((edit) => edit?.quizId === forQuizId ? { ...edit, courseId: course.id } : edit);
-      } else {
-        setQuizCourseId(course.id);
-      }
+      setCourseEdit((edit) => edit?.quizId === forQuizId ? { ...edit, courseId: course.id } : edit);
       setNewCourseName("");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Không thể tạo môn học.");
@@ -1252,37 +1249,31 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
             </div>
             <form onSubmit={(event) => {
               event.preventDefault();
-              if (isCreatingCourse || !chosenSource) return;
+              if (isGenerating || needsCourse || !chosenSource) return;
               if (mode === "ai") void generateQuiz();
               else void importQuiz(draft === null ? "preview" : "save");
             }} className="mt-6 space-y-5">
               {error && <p className="text-sm text-rose-800" role="alert">{error}</p>}
-              {account && (mode === "import" || !sourceCourse) && <div className="space-y-2">
-                <label className="grid gap-2 text-sm font-semibold text-ink">
-                  Môn học
-                  <select className={inputClass} value={quizCourseId} disabled={isGenerating || isCreatingCourse}
-                    onChange={(event) => setQuizCourseId(event.target.value)}>
-                    <option value="">Chọn môn</option>
-                    {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
-                  </select>
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input className={inputClass} aria-label="Tên môn mới" placeholder="Tên môn mới" maxLength={100}
-                    value={newCourseName} disabled={isGenerating || isCreatingCourse}
-                    onChange={(event) => setNewCourseName(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        void createQuizCourse();
-                      }
-                    }} />
-                  <button className={secondaryButton} type="button" disabled={!newCourseName.trim() || isGenerating || isCreatingCourse}
-                    onClick={() => void createQuizCourse()}>Tạo môn</button>
-                </div>
-              </div>}
+              {account && (mode === "import" || !sourceCourse) && (
+                courses.length > 0 ? (
+                  <label className="grid gap-2 text-sm font-semibold text-ink">
+                    Môn học
+                    <select className={inputClass} value={quizCourseId} disabled={isGenerating} required
+                      onChange={(event) => setQuizCourseId(event.target.value)}>
+                      <option value="">Chọn môn</option>
+                      {courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}
+                    </select>
+                  </label>
+                ) : (
+                  <div className="rounded-md border border-line bg-indigo-50 p-4">
+                    <p className="text-sm text-ink">Hãy tạo môn trước khi thêm đề.</p>
+                    <Link className={`mt-2 ${secondaryButton}`} href="/dashboard/courses?new=1">Đến Môn học</Link>
+                  </div>
+                )
+              )}
               <label className="grid gap-2 text-sm font-semibold text-ink">
                   {mode === "import" ? "Tải PDF đề có sẵn" : "Tải tài liệu từ máy"}
-                  <input type="file" accept={mode === "import" ? ".pdf" : ".pdf,.docx,.txt"} disabled={isGenerating}
+                  <input type="file" accept={mode === "import" ? ".pdf" : ".pdf,.docx,.txt"} disabled={isGenerating || needsCourse}
                     className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-4 file:py-2 file:font-semibold file:text-brand"
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
@@ -1398,7 +1389,7 @@ export function QuizWorkspace({ practice, documentId, courseId, initialQuiz, ini
                 </button>
                 <button
                   type="submit"
-                  disabled={isGenerating || isCreatingCourse || !chosenSource || draft?.length === 0}
+                  disabled={isGenerating || needsCourse || !chosenSource || draft?.length === 0}
                   className="rounded-md bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isGenerating ? "Đang xử lý…" : mode === "ai" ? "Tạo quiz" : draft === null ? "Xem trước đề" : "Lưu đề và làm bài"}

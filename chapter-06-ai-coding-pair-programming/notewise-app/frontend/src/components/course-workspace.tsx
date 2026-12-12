@@ -18,8 +18,8 @@ const tabs: { id: CourseTab | "quizzes"; label: string }[] = [
 
 type Material = CourseList["materials"][number];
 
-export function CourseWorkspace({ courseId, tab, focus, create }: {
-  courseId: string; tab: CourseTab; focus?: string; create: boolean;
+export function CourseWorkspace({ courseId, tab, focus, create, returnToGuestSave }: {
+  courseId: string; tab: CourseTab; focus?: string; create: boolean; returnToGuestSave: boolean;
 }) {
   const router = useRouter();
   const [data, setData] = useState<CourseList | null>(null);
@@ -65,7 +65,7 @@ export function CourseWorkspace({ courseId, tab, focus, create }: {
         setNotice("Đã lưu cài đặt môn.");
         setRefresh((value) => value + 1);
       } else {
-        router.push(courseHref(course.id));
+        router.push(returnToGuestSave ? "/dashboard/save" : courseHref(course.id));
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Không thể lưu môn học.");

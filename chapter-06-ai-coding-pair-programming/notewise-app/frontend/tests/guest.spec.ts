@@ -7,6 +7,7 @@ test("uses a private guest session and keeps it through sign-in", async ({ page 
   const guestToken = "guest.frontend-test";
   const document = { id: "guest-material", title: "my-notes.txt", status: "ready", file_type: "txt" };
   let saved = false;
+  let courseCreated = false;
   await mockApi(page, (url, method) => {
     switch (url.pathname) {
       case "/api/v1/auth/guest":
@@ -20,7 +21,11 @@ test("uses a private guest session and keeps it through sign-in", async ({ page 
       case "/api/v1/materials/upload":
         return { status: 201, body: document };
       case "/api/v1/courses/":
-        return { status: 200, body: { courses: [course], materials: [] } };
+        if (method === "POST") {
+          courseCreated = true;
+          return { status: 201, body: course };
+        }
+        return { status: 200, body: { courses: courseCreated ? [course] : [], materials: [] } };
       case "/api/v1/quizzes/":
         return { status: 200, body: [] };
       case "/api/v1/auth/guest/save":
@@ -43,6 +48,10 @@ test("uses a private guest session and keeps it through sign-in", async ({ page 
   await page.getByLabel("Email").fill("learner@example.com");
   await page.getByLabel("Mật khẩu", { exact: true }).fill("example-password");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Lưu vào môn" })).toBeVisible();
+  await page.getByRole("link", { name: "Đến Môn học" }).click();
+  await page.getByLabel("Tên môn học").fill(course.name);
+  await page.getByRole("button", { name: "Tạo môn học" }).click();
   await expect(page.getByRole("heading", { name: "Lưu vào môn" })).toBeVisible();
   await page.getByLabel("Môn học").selectOption(course.id);
   const transfer = page.waitForRequest((request) => request.url().endsWith("/auth/guest/save"));

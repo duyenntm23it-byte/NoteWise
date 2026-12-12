@@ -352,8 +352,9 @@ test("Hôm nay opens the exact missed questions from a saved deck on mobile", as
 
 test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
   await openQuizPage(page, async (url, method) => {
-    if (url.pathname === "/api/v1/courses/" && method === "POST") return { status: 201, body: {
-      id: "new-course", name: "Kinh tế chính trị", exam_date: null, daily_minutes: 30,
+    if (url.pathname === "/api/v1/courses/") return { status: 200, body: {
+      courses: [{ id: "existing-course", name: "Kinh tế chính trị", exam_date: null, daily_minutes: 30 }],
+      materials: [],
     } };
     if (url.pathname.endsWith("/import/preview")) return { status: 200, body: {
       detected: 1, skipped: 0,
@@ -363,15 +364,14 @@ test("previews, reviews and saves an existing PDF exam", async ({ page }) => {
     return quizApi()(url, method);
   });
   await page.getByRole("button", { name: "Nhập đề có sẵn" }).click();
-  await page.getByLabel("Tên môn mới").fill("Kinh tế chính trị");
-  await page.getByRole("button", { name: "Tạo môn", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Môn học", exact: true })).toHaveValue("new-course");
+  await expect(page.getByLabel("Tên môn mới")).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Môn học", exact: true }).selectOption("existing-course");
   await page.getByRole("button", { name: "Xem trước đề" }).click();
   await page.getByLabel("Đáp án đúng").selectOption("2");
   const saving = page.waitForRequest((request) => request.url().endsWith("/quizzes/import"));
   await page.getByRole("button", { name: "Lưu đề và làm bài" }).click();
   expect((await saving).postDataJSON()).toMatchObject({
-    course_id: "new-course", questions: [{ correct_answer: 2, source_page_number: 2 }],
+    course_id: "existing-course", questions: [{ correct_answer: 2, source_page_number: 2 }],
   });
   await expect(page.getByRole("heading", { name: "Question 1?" })).toBeVisible();
 });
@@ -488,4 +488,17 @@ test("uploads and previews a PDF from the import dialog within its course", asyn
   expect((await preview).postDataJSON()).toEqual({ document_id: "new-exam" });
   await expect(page.getByLabel("Tài liệu nguồn")).toHaveValue("new-exam");
   await expect(page.getByLabel("Nội dung câu 1")).toHaveValue("Câu mới?");
+});
+
+
+test("sends signed-in users without a course to the course creation page", async ({ page }) => {
+  await openQuizPage(page, (url, method) => url.pathname === "/api/v1/courses/"
+    ? { status: 200, body: { courses: [], materials: [] } }
+    : quizApi()(url, method));
+  await page.getByRole("button", { name: "Nhập đề có sẵn" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Tên môn mới")).toHaveCount(0);
+  await expect(dialog.getByLabel("Tải PDF đề có sẵn")).toBeDisabled();
+  await dialog.getByRole("link", { name: "Đến Môn học" }).click();
+  await expect(page.getByRole("heading", { name: "Tạo môn học" })).toBeVisible();
 });
